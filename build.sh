@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.3"
+VERSION="0.4"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -25,6 +25,17 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN and brings your terminal windows to the front.</string>
 </dict></plist>
 PLIST
+# Check the one-time codes against the RFC 6238 test values before building.
+cat > build/main.swift <<'SWIFT'
+import Foundation
+let totp = TOTP("otpauth://totp/test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8")!
+precondition(totp.code(at: Date(timeIntervalSince1970: 59)) == "94287082")
+precondition(totp.code(at: Date(timeIntervalSince1970: 1111111109)) == "07081804")
+print("TOTP ok")
+SWIFT
+xcrun swiftc Sources/TOTP.swift build/main.swift -o build/totp-test
+build/totp-test
+rm build/totp-test build/main.swift
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
 codesign --force --sign - "$APP"
 echo "Built: $PWD/$APP"

@@ -8,6 +8,8 @@ On screens without a notch, touch the top edge at the centre. Italian or English
 - **Today**: next meetings (from macOS Calendar, with a Join button), focus timer, CPU and RAM, quick note.
 - **Develop**: foreground command of each terminal, switches for your [HostsSwap](https://github.com/mg-i-roc-maz/hosts-swap) profiles, Claude and Codex usage limits, connect and disconnect for Tunnelblick, system VPNs (WireGuard app, IKEv2, L2TP) and wg-quick. Click a terminal to bring it to the front.
 
+The key next to a Tunnelblick configuration sets up automatic login: one click, Touch ID, and the app sends the fixed part plus the current TOTP code. The values stay in your Keychain. Apps cannot read codes stored in Apple Passwords, so the setup key has to be entered once. Keeping it on the same Mac weakens the second factor: check that your organisation allows it.
+
 Switching a hosts profile or a wg-quick tunnel asks for an administrator password. The app checks for updates once a day and installs them on request.
 
 ## Install
