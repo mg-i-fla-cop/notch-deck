@@ -11,7 +11,6 @@ final class Model: ObservableObject {
             refresh()
         }
     }
-    @Published var topInset: CGFloat = 8
     @Published var draft = ""
     var draftInProgress: Bool { !draft.isEmpty }
 

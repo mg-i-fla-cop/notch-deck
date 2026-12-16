@@ -84,10 +84,10 @@ struct PanelView: View {
             }
             UpdateRow(updater: model.updater)
         }
-        .padding(.horizontal, 16).padding(.bottom, 16).padding(.top, model.topInset + 6)
+        .padding(16)
         .frame(width: PanelController.width)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color.black, in: UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
+        .background(Color.black, in: RoundedRectangle(cornerRadius: 28))
         .background(GeometryReader { Color.clear.preference(key: HeightKey.self, value: $0.size.height) })
         .onPreferenceChange(HeightKey.self, perform: onHeight)
         .frame(maxHeight: .infinity, alignment: .top)

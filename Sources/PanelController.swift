@@ -58,6 +58,13 @@ final class PanelController {
                       width: width, height: height + 2)
     }
 
+    /// The panel starts right under the notch, or under the menu bar, and never covers its icons.
+    private func panelTop(_ screen: NSScreen) -> CGFloat {
+        let notch = screen.safeAreaInsets.top
+        let bar = notch > 0 ? notch : max(screen.frame.maxY - screen.visibleFrame.maxY, 24)
+        return screen.frame.maxY - bar
+    }
+
     private func track() {
         let mouse = NSEvent.mouseLocation
         if !panel.isVisible {
@@ -72,7 +79,9 @@ final class PanelController {
             }
             return
         }
+        // The notch sits above the panel, so resting on it counts as inside too.
         let inside = panel.frame.insetBy(dx: -12, dy: -12).contains(mouse)
+            || (screen.map { hotZone($0).contains(mouse) } ?? false)
         if inside { waitingForPointer = false }
         // Keep it open while the user is writing a note.
         if inside || waitingForPointer || model.draftInProgress {
@@ -94,7 +103,6 @@ final class PanelController {
         screen = target
         insideSince = nil
         outsideSince = nil
-        model.topInset = max(target.safeAreaInsets.top, 8)
         model.opened()
         place()
         panel.orderFrontRegardless()
@@ -113,7 +121,7 @@ final class PanelController {
 
     private func place() {
         guard let screen else { return }
-        panel.setFrame(NSRect(x: screen.frame.midX - Self.width / 2, y: screen.frame.maxY - height,
+        panel.setFrame(NSRect(x: screen.frame.midX - Self.width / 2, y: panelTop(screen) - height,
                               width: Self.width, height: height), display: true)
         panel.invalidateShadow()
     }
