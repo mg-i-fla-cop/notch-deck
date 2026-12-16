@@ -22,6 +22,10 @@ struct Connection: Identifiable {
 final class VPN: ObservableObject {
     @Published private(set) var connections: [Connection] = []
     @Published private(set) var problem: String?
+    /// How many connections each source returned, shown in the card to explain a missing VPN.
+    @Published private(set) var summary = ""
+    @Published private(set) var needsPermission = false
+    @Published private(set) var wireGuardEmpty = false
     private var pending: Set<String> = []
     private var loading = false
 
@@ -32,21 +36,44 @@ final class VPN: ObservableObject {
         loading = true
         // Never launch Tunnelblick just to look at it.
         let tunnelblickRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.tunnelblickID).isEmpty
+        let wireGuardInstalled = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.wireguard.macos") != nil
         Task { @MainActor in
-            let found = await Task.detached {
-                VPN.tunnelblick(running: tunnelblickRunning) + VPN.system() + VPN.wgQuick()
-            }.value
-            connections = found.map { connection in
-                var copy = connection
-                if pending.contains(copy.id) { copy.state = .changing }
-                return copy
-            }
+            // Tunnelblick can take seconds to answer: it must not hold back the other sources.
+            async let scripted = Task.detached { VPN.tunnelblick(running: tunnelblickRunning) }.value
+            let others = await Task.detached { (VPN.system(), VPN.wgQuick()) }.value
+            if connections.isEmpty { publish(others.0 + others.1) }
+            let blick = await scripted
+            publish(blick.connections + others.0 + others.1)
+            needsPermission = blick.denied
+            wireGuardEmpty = wireGuardInstalled && !others.0.contains { $0.detail == "WireGuard" }
+            summary = "Tunnelblick \(blick.connections.count) · macOS \(others.0.count) · wg-quick \(others.1.count)"
             loading = false
         }
     }
 
-    private nonisolated static func tunnelblick(running: Bool) -> [Connection] {
+    private func publish(_ found: [Connection]) {
+        connections = found.map { connection in
+            var copy = connection
+            if pending.contains(copy.id) { copy.state = .changing }
+            return copy
+        }
+    }
+
+    func openAutomationSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openWireGuard() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.wireguard.macos") else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Asks Tunnelblick; if it is closed or does not let us, the names come from disk.
+    private nonisolated static func tunnelblick(running: Bool) -> (connections: [Connection], denied: Bool) {
         var states: [(String, VPNState)] = []
+        var denied = false
         if running {
             let script = """
             tell application "Tunnelblick"
@@ -57,13 +84,15 @@ final class VPN: ObservableObject {
                 return out
             end tell
             """
-            states = runTool("/usr/bin/osascript", ["-e", script]).output.split(separator: "\n").compactMap { line in
+            let answer = runTool("/usr/bin/osascript", ["-e", script])
+            denied = answer.status != 0
+            states = answer.output.split(separator: "\n").compactMap { line in
                 let parts = line.split(separator: "\t").map(String.init)
                 guard parts.count == 2 else { return nil }
                 return (parts[0], parts[1] == "CONNECTED" ? .on : parts[1] == "EXITING" ? .off : .changing)
             }
-        } else {
-            // Not running: read the configuration names from disk.
+        }
+        if states.isEmpty {
             let folders = [supportFolder.appendingPathComponent("Tunnelblick/Configurations").path,
                            "/Library/Application Support/Tunnelblick/Shared"]
             for folder in folders {
@@ -75,7 +104,8 @@ final class VPN: ObservableObject {
                 }
             }
         }
-        return states.map { Connection(kind: .tunnelblick, name: $0.0, target: $0.0, detail: "Tunnelblick", state: $0.1) }
+        let found = states.map { Connection(kind: .tunnelblick, name: $0.0, target: $0.0, detail: "Tunnelblick", state: $0.1) }
+        return (found, denied)
     }
 
     private nonisolated static func system() -> [Connection] {
@@ -168,13 +198,15 @@ final class VPN: ObservableObject {
         if started {
             for second in 1...90 {
                 try? await Task.sleep(for: .seconds(1))
-                let state = tunnelblick(running: true).first(where: { $0.target == name })?.state
+                let answer = tunnelblick(running: true)
+                let state = answer.connections.first(where: { $0.target == name })?.state
                 if state == .on {
                     connected = true
                     break
                 }
                 // Back to off once it had time to start: the server said no, waiting longer will not help.
-                if state == .off && second > 5 { break }
+                // A failed query reads the names from disk as off, so only Tunnelblick's own answer counts.
+                if state == .off && !answer.denied && second > 5 { break }
             }
         }
         _ = runTool("/usr/bin/osascript", ["-e", "on run argv",
