@@ -155,9 +155,13 @@ final class VPN: ObservableObject {
         Task { @MainActor in
             var done = false
             if automatic {
-                if await Login.confirm(L("connettere \(connection.name)", "connect \(connection.name)")),
-                   let login = Login.load(connection.target) {
-                    done = await Task.detached { await VPN.logIn(connection.target, login) }.value
+                if await Login.confirm(L("connettere \(connection.name)", "connect \(connection.name)")) {
+                    if let login = Login.load(connection.target) {
+                        done = await Task.detached { await VPN.logIn(connection.target, login) }.value
+                    } else {
+                        // The Keychain refused or lost the login: connect as usual, Tunnelblick asks for it.
+                        done = await Task.detached { VPN.run(connection, connect: true) }.value
+                    }
                 }
             } else {
                 done = await Task.detached { VPN.run(connection, connect: connect) }.value
@@ -176,29 +180,40 @@ final class VPN: ObservableObject {
         // A code about to expire would be refused by the server.
         let left = login.totp.secondsLeft()
         if left < 4 { try? await Task.sleep(for: .seconds(left + 0.5)) }
-        func quoted(_ text: String) -> String {
-            "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-        }
-        // The script goes through standard input, so the password never appears among the arguments.
+        let password = "\"" + login.password().replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        // Only the password is pasted into the script, which goes through standard input so it never
+        // appears among the arguments; the names travel as arguments, like everywhere else.
         let script = """
-        tell application "Tunnelblick"
-            save username \(quoted(login.username)) for \(quoted(name))
-            save password \(quoted(login.password())) for \(quoted(name))
-            connect \(quoted(name))
-        end tell
+        on run argv
+            tell application "Tunnelblick"
+                save username (item 2 of argv) for (item 1 of argv)
+                save password \(password) for (item 1 of argv)
+                connect (item 1 of argv)
+            end tell
+        end run
         """
-        let started = runTool("/usr/bin/osascript", ["-"], timeout: 60, input: script).status == 0
+        let started = runTool("/usr/bin/osascript", ["-", name, login.username], timeout: 60, input: script).status == 0
         var connected = false
         if started {
-            for _ in 0..<40 {
+            // A deadline, not a count: each question to Tunnelblick can itself take seconds.
+            let start = Date()
+            while Date().timeIntervalSince(start) < 90 {
                 try? await Task.sleep(for: .seconds(1))
-                if tunnelblick(running: true).connections.first(where: { $0.target == name })?.state == .on {
+                let answer = tunnelblick(running: true)
+                let state = answer.connections.first(where: { $0.target == name })?.state
+                if state == .on {
                     connected = true
                     break
                 }
+                // Back to off once it had time to start: the server said no, waiting longer will not help.
+                // A failed query reads the names from disk as off, so only Tunnelblick's own answer counts.
+                if state == .off && !answer.denied && Date().timeIntervalSince(start) > 5 { break }
             }
         }
-        _ = runTool("/usr/bin/osascript", ["-"], input: "tell application \"Tunnelblick\" to delete all credentials for \(quoted(name))")
+        _ = runTool("/usr/bin/osascript", ["-e", "on run argv",
+                                           "-e", "tell application \"Tunnelblick\" to delete all credentials for (item 1 of argv)",
+                                           "-e", "end run", name])
         return connected
     }
 
