@@ -1,0 +1,32 @@
+name: Release
+
+# Builds on an Apple Silicon Mac and publishes the zip as a release.
+on:
+  push:
+    branches: [main]
+    paths: ['Sources/**', 'Resources/**', 'build.sh', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          bash build.sh
+          ditto -c -k --keepParent "build/NotchDeck.app" NotchDeck-arm64.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "build/NotchDeck.app/Contents/Info.plist")"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" NotchDeck-arm64.zip --clobber
+          else
+            gh release create "$tag" NotchDeck-arm64.zip --target "$GITHUB_SHA" \
+              --title "NotchDeck ${tag#v}" --notes "For Apple Silicon Macs, macOS 14+. See the README to install."
+          fi
