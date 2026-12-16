@@ -196,7 +196,9 @@ final class VPN: ObservableObject {
         let started = runTool("/usr/bin/osascript", ["-", name, login.username], timeout: 60, input: script).status == 0
         var connected = false
         if started {
-            for second in 1...90 {
+            // A deadline, not a count: each question to Tunnelblick can itself take seconds.
+            let start = Date()
+            while Date().timeIntervalSince(start) < 90 {
                 try? await Task.sleep(for: .seconds(1))
                 let answer = tunnelblick(running: true)
                 let state = answer.connections.first(where: { $0.target == name })?.state
@@ -206,7 +208,7 @@ final class VPN: ObservableObject {
                 }
                 // Back to off once it had time to start: the server said no, waiting longer will not help.
                 // A failed query reads the names from disk as off, so only Tunnelblick's own answer counts.
-                if state == .off && !answer.denied && second > 5 { break }
+                if state == .off && !answer.denied && Date().timeIntervalSince(start) > 5 { break }
             }
         }
         _ = runTool("/usr/bin/osascript", ["-e", "on run argv",
