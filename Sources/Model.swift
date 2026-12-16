@@ -23,11 +23,13 @@ final class Model: ObservableObject {
     let hosts = Hosts()
     let limits = Limits()
     let vpn = VPN()
+    let updater = Updater()
 
     private var timer: Timer?
 
     /// Data is refreshed only while the panel is on screen.
     func opened() {
+        updater.dismissMessage()
         refresh()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in

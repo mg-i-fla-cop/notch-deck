@@ -2,7 +2,7 @@
 # Builds "NotchDeck.app" in build/. Needs the Apple Command Line Tools: xcode-select --install
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="0.2"
+VERSION="0.3"
 APP="build/NotchDeck.app"
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -22,7 +22,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>NotchDeck shows your next meetings.</string>
-  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects and disconnects your VPN with Tunnelblick.</string>
+  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN and brings your terminal windows to the front.</string>
 </dict></plist>
 PLIST
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Runs a tool with a 10 s timeout and returns exit status and standard output.
-func runTool(_ path: String, _ arguments: [String]) -> (status: Int32, output: String) {
+/// Runs a tool (10 s timeout by default) and returns exit status and standard output.
+func runTool(_ path: String, _ arguments: [String], timeout: TimeInterval = 10) -> (status: Int32, output: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: path)
     process.arguments = arguments
@@ -10,7 +10,7 @@ func runTool(_ path: String, _ arguments: [String]) -> (status: Int32, output: S
     process.standardError = FileHandle.nullDevice
     do { try process.run() } catch { return (-1, "") }
     let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: killer)
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     killer.cancel()
