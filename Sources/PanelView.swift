@@ -264,6 +264,14 @@ struct DevView: View {
                             Muted("\(connection.detail) · \(status(connection.state))")
                         }
                         Spacer()
+                        if connection.kind == .tunnelblick {
+                            Button { LoginWindow.show(connection.target) } label: {
+                                Image(systemName: Login.configured.contains(connection.target) ? "key.fill" : "key")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(L("Accesso automatico", "Automatic login"))
+                        }
                         Chip(title: connection.state == .off ? L("Connetti", "Connect") : L("Disconnetti", "Disconnect"),
                              color: connection.state == .off ? .blue : chipColor) { vpn.toggle(connection) }
                     }
