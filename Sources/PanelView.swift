@@ -1,7 +1,7 @@
 import SwiftUI
 
-private let cardColor = Color(red: 0.09, green: 0.09, blue: 0.10)
-private let chipColor = Color(red: 0.18, green: 0.18, blue: 0.21)
+let cardColor = Color.white.opacity(0.08)
+let chipColor = Color.white.opacity(0.16)
 
 private struct HeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -71,23 +71,32 @@ struct PanelView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 4) {
-                tabButton(L("Oggi", "Today"), .today)
-                tabButton(L("Sviluppo", "Develop"), .dev)
+            VStack(spacing: 10) {
+                content.frame(minHeight: 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
+                UpdateRow(updater: model.updater)
             }
-            .padding(4).background(cardColor, in: RoundedRectangle(cornerRadius: 12))
-            if model.tab == .today {
-                TodayView(model: model, agenda: model.agenda, focus: model.focus,
-                          system: model.system, notes: model.notes)
-            } else {
-                DevView(terminals: model.terminals, hosts: model.hosts, limits: model.limits, vpn: model.vpn)
+            .padding(.horizontal, 16).padding(.bottom, 16).padding(.top, model.topInset + 6)
+            .background {
+                GlassShape(shape: UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28),
+                           transparency: model.settings.transparency)
+                    // Solid black under the notch, so the panel grows out of it.
+                    .overlay(alignment: .top) {
+                        LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: model.topInset + 18)
+                    }
             }
-            UpdateRow(updater: model.updater)
+            // Dropping files anywhere on the panel puts them on the shelf.
+            .dropDestination(for: URL.self) { urls, _ in
+                model.shelf.add(urls)
+                if model.settings.isOn(.shelf) { model.module = .shelf }
+                return true
+            } isTargeted: { model.dropTargeted = $0 }
+            // Floats under the panel, over the desktop, so the glass has something to refract.
+            IconBar(model: model)
         }
-        .padding(.horizontal, 16).padding(.bottom, 16).padding(.top, model.topInset + 6)
+        .padding(.bottom, 14)
         .frame(width: PanelController.width)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color.black, in: UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28))
         .background(GeometryReader { Color.clear.preference(key: HeightKey.self, value: $0.size.height) })
         .onPreferenceChange(HeightKey.self, perform: onHeight)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -95,93 +104,139 @@ struct PanelView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    private func tabButton(_ title: String, _ tab: Tab) -> some View {
-        Button { model.tab = tab } label: {
-            Text(title).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(model.tab == tab ? Color.white : Color.secondary)
-                .frame(maxWidth: .infinity).padding(.vertical, 7)
-                .background(model.tab == tab ? chipColor : .clear, in: RoundedRectangle(cornerRadius: 9))
-                .contentShape(Rectangle())
+    @ViewBuilder private var content: some View {
+        switch model.current {
+        case .today: DashboardView(model: model, dashboard: model.dashboard, settings: model.settings)
+        case .calendar: CalendarModuleView(agenda: model.agenda)
+        case .todo: TodoView(tasks: model.tasks, agenda: model.agenda)
+        case .notes: NotesView(notes: model.notes)
+        case .shelf: ShelfView(shelf: model.shelf, targeted: model.dropTargeted)
+        case .day: DayProgressView(agenda: model.agenda, tasks: model.tasks, settings: model.settings)
+        case .health: HealthView(health: model.health, settings: model.settings)
+        case .screenTime: ScreenTimeView(screenTime: model.screenTime)
+        case .system: SystemView(system: model.system)
+        case .dev: DevView(terminals: model.terminals, hosts: model.hosts, vpn: model.vpn)
+        case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard)
         }
-        .buttonStyle(.plain)
     }
 }
 
-struct TodayView: View {
+/// Navigation between the enabled modules: a glass bar with a selection drop that slides and stretches like liquid.
+struct IconBar: View {
     @ObservedObject var model: Model
-    @ObservedObject var agenda: Agenda
-    @ObservedObject var focus: FocusTimer
-    @ObservedObject var system: SystemStats
-    @ObservedObject var notes: Notes
+    @Namespace private var glass
+    @State private var stretch = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 10) {
-            Card(title: L("Prossima riunione", "Next meeting"), icon: "calendar") {
-                if agenda.denied {
-                    Muted(L("Consenti l'accesso in Impostazioni > Privacy > Calendari",
-                            "Allow access in Settings > Privacy > Calendars"))
-                } else if let next = agenda.meetings.first {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(next.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Muted("\(time(next.start)) · \(countdown(next))")
+        HStack(spacing: 2) {
+            Spacer(minLength: 0)
+            ForEach(model.settings.enabled) { module in
+                let selected = model.current == module
+                Button { pick(module) } label: {
+                    Image(systemName: module.icon).font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(selected ? Color.white : Color.white.opacity(0.6))
+                        .scaleEffect(selected && !reduceMotion ? 1.12 : 1)
+                        // Fixed slots: with few modules the icons stay together in the middle instead of stretching.
+                        .frame(width: 56, height: 34)
+                        .background {
+                            if selected {
+                                GlassShape(strong: true)
+                                    .scaleEffect(x: stretch ? 1.3 : 1, y: stretch ? 0.82 : 1)
+                                    .matchedGeometryEffect(id: "selection", in: glass)
+                            }
                         }
-                        Spacer()
-                        if let link = next.link {
-                            Chip(title: L("Entra", "Join"), color: .blue) { NSWorkspace.shared.open(link) }
-                        }
-                    }
-                } else {
-                    Muted(L("Nient'altro per oggi", "Nothing else today"))
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(module.title)
+                .accessibilityLabel(module.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            if agenda.meetings.count > 1 {
-                Card(title: L("Più tardi", "Later"), icon: "clock") {
-                    ForEach(agenda.meetings.dropFirst()) { meeting in
-                        HStack(spacing: 12) {
-                            Muted(time(meeting.start))
-                            Text(meeting.title).font(.system(size: 12)).lineLimit(1)
-                        }
-                    }
-                }
+            Spacer(minLength: 0)
+        }
+        .padding(5)
+        .background { GlassShape(strong: false, transparency: model.settings.transparency) }
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+    }
+
+    private func pick(_ module: Module) {
+        guard module != model.current else { return }
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.2)) { model.module = module }
+            return
+        }
+        // The drop stretches while it travels, then settles with a bounce.
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.62)) { model.module = module }
+        withAnimation(.easeOut(duration: 0.12)) { stretch = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.45)) { stretch = false }
+        }
+    }
+}
+
+/// Glass: Liquid Glass on macOS 26 and later, a frosted material before, darkened as Settings asks, with a bright rim.
+struct GlassShape<S: InsettableShape>: View {
+    var shape: S
+    var strong = false
+    var transparency = 0.45
+
+    var body: some View {
+        // Clear glass reads poorly over busy wallpapers; the tint keeps text legible as transparency goes down.
+        let tint = Color.black.opacity(strong ? 0 : 0.85 * (1 - transparency))
+        ZStack {
+            #if compiler(>=6.2)
+            if #available(macOS 26, *) {
+                Color.clear.glassEffect(strong ? .regular.tint(.white.opacity(0.22)).interactive() : .regular.tint(tint), in: shape)
+            } else {
+                shape.fill(strong ? .thinMaterial : .ultraThinMaterial)
+                shape.fill(tint)
             }
+            #else
+            shape.fill(strong ? .thinMaterial : .ultraThinMaterial)
+            shape.fill(tint)
+            #endif
+            // Light catching the top edge, fading towards the bottom.
+            shape.fill(LinearGradient(colors: [.white.opacity(strong ? 0.28 : 0.12), .clear], startPoint: .top, endPoint: .center))
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.08), .white.opacity(0.35)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing),
+                               lineWidth: strong ? 1.2 : 1)
+        }
+        .compositingGroup()
+    }
+}
+
+extension GlassShape where S == Capsule {
+    init(strong: Bool, transparency: Double = 0.45) { self.init(shape: Capsule(), strong: strong, transparency: transparency) }
+}
+
+struct SystemView: View {
+    @ObservedObject var system: SystemStats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ModuleHeader(title: Module.system.title, detail: L("dal vivo", "live")) { EmptyView() }
             HStack(alignment: .top, spacing: 10) {
-                Card(title: "Focus", icon: "timer") {
-                    HStack {
-                        Text(focus.text).font(.system(size: 22, weight: .bold)).monospacedDigit()
-                        Spacer()
-                        Chip(title: focus.running ? L("Pausa", "Pause") : L("Avvia", "Start")) { focus.toggle() }
-                        Chip(title: L("Azzera", "Reset")) { focus.reset() }
-                    }
+                Card(title: "CPU", icon: "cpu") {
+                    Text("\(Int(system.cpu))%").font(.system(size: 22, weight: .bold)).monospacedDigit()
+                    Bar(label: L("Carico", "Load"), detail: String(format: "%.2f", system.load), percent: system.cpu, color: .green)
                 }
-                Card(title: L("Sistema", "System"), icon: "cpu") {
-                    Bar(label: "CPU", detail: "\(Int(system.cpu))%", percent: system.cpu, color: .blue)
-                    Bar(label: "RAM", detail: "\(Int(system.ram))%", percent: system.ram, color: .purple)
+                Card(title: L("Memoria", "Memory"), icon: "memorychip") {
+                    Text("\(Int(system.ram))%").font(.system(size: 22, weight: .bold)).monospacedDigit()
+                    Bar(label: L("In uso", "Used"), detail: "\(gb(system.ramUsed)) / \(gb(system.ramTotal))",
+                        percent: system.ram, color: .blue)
+                }
+                Card(title: L("Archiviazione", "Storage"), icon: "internaldrive") {
+                    Text("\(Int(system.disk))%").font(.system(size: 22, weight: .bold)).monospacedDigit()
+                    Bar(label: L("In uso", "Used"), detail: "\(gb(system.diskTotal - system.diskFree)) / \(gb(system.diskTotal))",
+                        percent: system.disk, color: system.disk > 90 ? .red : .purple)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            Card(title: L("Nota rapida", "Quick note"), icon: "note.text") {
-                TextField(L("Scrivi e premi Invio", "Type and press Return"), text: $model.draft)
-                    .textFieldStyle(.plain).font(.system(size: 13))
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .background(chipColor, in: RoundedRectangle(cornerRadius: 9))
-                    .onSubmit { model.saveNote() }
-                    .onExitCommand { model.draft = "" }
-                ForEach(Array(notes.latest.enumerated()), id: \.offset) { _, note in
-                    Button { notes.openFile() } label: { Muted(note).lineLimit(1) }.buttonStyle(.plain)
-                }
-            }
         }
     }
 
-    private func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
-
-    private func countdown(_ meeting: Meeting) -> String {
-        let minutes = Int((meeting.start.timeIntervalSinceNow / 60).rounded(.up))
-        if minutes <= 0 { return L("in corso", "now") }
-        if minutes < 60 { return L("tra \(minutes) min", "in \(minutes) min") }
-        return L("tra \(minutes / 60) h \(minutes % 60) min", "in \(minutes / 60) h \(minutes % 60) min")
-    }
+    private func gb(_ bytes: Double) -> String { String(format: "%.1f GB", bytes / 1_000_000_000) }
 }
 
 struct UpdateRow: View {
@@ -212,7 +267,6 @@ struct UpdateRow: View {
 struct DevView: View {
     @ObservedObject var terminals: Terminals
     @ObservedObject var hosts: Hosts
-    @ObservedObject var limits: Limits
     @ObservedObject var vpn: VPN
 
     var body: some View {
@@ -249,10 +303,6 @@ struct DevView: View {
                     if let problem = hosts.problem { Muted(problem) }
                     Chip(title: L("Apri HostsSwap", "Open HostsSwap")) { hosts.openApp() }
                 }
-                Card(title: L("Limiti AI", "AI limits"), icon: "gauge.medium") {
-                    provider("Claude", limits.claude, .orange)
-                    provider("Codex", limits.codex, .blue)
-                }
             }
             .fixedSize(horizontal: false, vertical: true)
             Card(title: "VPN", icon: "lock.shield") {
@@ -286,17 +336,6 @@ struct DevView: View {
         case .on: return L("connessa", "connected")
         case .off: return L("disconnessa", "disconnected")
         case .changing: return L("in corso…", "working…")
-        }
-    }
-
-    @ViewBuilder
-    private func provider(_ name: String, _ outcome: Outcome, _ color: Color) -> some View {
-        if let problem = outcome.problem {
-            Muted("\(name): \(problem)")
-        }
-        ForEach(outcome.limits.prefix(3)) { limit in
-            Bar(label: "\(name) · \(limit.name)", detail: "\(Int(limit.percent.rounded()))%",
-                percent: limit.percent, color: color)
         }
     }
 }

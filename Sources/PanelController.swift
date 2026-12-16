@@ -24,7 +24,7 @@ final class PanelController {
     private var height: CGFloat = 320
     /// Opened from the menu: stays open until the pointer has been over it once.
     private var waitingForPointer = false
-    static let width: CGFloat = 640
+    static let width: CGFloat = 720
 
     init(model: Model) {
         self.model = model
@@ -40,9 +40,22 @@ final class PanelController {
             Task { @MainActor in self?.resize(to: value) }
         }
         panel.contentView = FirstClickHostingView(rootView: root)
+        // AirDrop, Mail and the file chooser are normal windows: they would open under a menu-level panel.
+        Self.lower = { [weak self] busy in self?.panel.level = busy ? .normal : .popUpMenu }
+        model.shelf.onBusy = Self.lower
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.track() }
         }
+    }
+
+    private static var lower: ((Bool) -> Void)?
+
+    /// Runs a modal dialog (file chooser) with the panel below it, so the dialog is not hidden.
+    static func lowered(_ work: () -> Void) {
+        lower?(true)
+        NSApp.activate(ignoringOtherApps: true)
+        work()
+        lower?(false)
     }
 
     /// Area that opens the panel: the notch, or a thin strip at the top centre of other screens.
@@ -74,8 +87,10 @@ final class PanelController {
         }
         let inside = panel.frame.insetBy(dx: -12, dy: -12).contains(mouse)
         if inside { waitingForPointer = false }
-        // Keep it open while the user is writing a note.
-        if inside || waitingForPointer || model.draftInProgress {
+        // Keep it open while the user is typing in a field of the panel.
+        // Field editors count only with text in them; note editors count while focused. Clicking another app ends both.
+        let typing = panel.isKeyWindow && ((panel.firstResponder as? NSTextView).map { !$0.isFieldEditor || !$0.string.isEmpty } ?? false)
+        if inside || waitingForPointer || model.keepOpen || typing {
             outsideSince = nil
         } else if let since = outsideSince {
             if Date().timeIntervalSince(since) >= 0.35 { close() }

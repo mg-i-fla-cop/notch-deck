@@ -54,12 +54,24 @@ final class FocusTimer: ObservableObject {
 final class SystemStats: ObservableObject {
     @Published private(set) var cpu = 0.0
     @Published private(set) var ram = 0.0
+    @Published private(set) var ramUsed = 0.0
+    @Published private(set) var diskFree = 0.0
+    @Published private(set) var diskTotal = 0.0
+    @Published private(set) var load = 0.0
+    let ramTotal = Double(ProcessInfo.processInfo.physicalMemory)
     private var previous: (busy: Double, total: Double)?
 
     func refresh() {
         readCPU()
         readRAM()
+        var averages = [0.0, 0.0, 0.0]
+        if getloadavg(&averages, 3) > 0 { load = averages[0] }
+        let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey])
+        diskFree = Double(values?.volumeAvailableCapacityForImportantUsage ?? 0)
+        diskTotal = Double(values?.volumeTotalCapacity ?? 0)
     }
+
+    var disk: Double { diskTotal > 0 ? (diskTotal - diskFree) / diskTotal * 100 : 0 }
 
     private func readCPU() {
         var info = host_cpu_load_info()
@@ -89,32 +101,7 @@ final class SystemStats: ObservableObject {
         }
         guard result == KERN_SUCCESS else { return }
         let pages = Double(info.active_count) + Double(info.wire_count) + Double(info.compressor_page_count)
-        ram = pages * Double(getpagesize()) / Double(ProcessInfo.processInfo.physicalMemory) * 100
-    }
-}
-
-/// Quick notes, appended to a plain Markdown file.
-@MainActor
-final class Notes: ObservableObject {
-    @Published private(set) var latest: [String] = []
-    let file = supportFolder.appendingPathComponent("NotchDeck/notes.md")
-
-    init() { load() }
-
-    func add(_ text: String) {
-        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty else { return }
-        var all = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-        all += "- \(line)\n"
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? all.write(to: file, atomically: true, encoding: .utf8)
-        load()
-    }
-
-    func openFile() { NSWorkspace.shared.open(file) }
-
-    private func load() {
-        let all = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-        latest = all.split(separator: "\n").suffix(2).map { String($0.dropFirst(2)) }
+        ramUsed = pages * Double(getpagesize())
+        ram = ramUsed / ramTotal * 100
     }
 }

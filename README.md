@@ -5,8 +5,19 @@ On screens without a notch, touch the top edge at the centre. Italian or English
 
 ## What is inside
 
-- **Today**: next meetings (from macOS Calendar, with a Join button), focus timer, CPU and RAM, quick note.
+Move between sections with the icon bar at the bottom of the panel. Each section can be turned on or off in **Settings** (the gear icon).
+
+- **Today**: next meeting (with a Join button), focus timer, CPU and RAM, quick note.
+- **Calendar**: upcoming events and reminders, search by title, place, notes or calendar, filters (events, reminders, overdue), countdown and details. A window shows the whole month.
+- **To do**: add, complete, edit, delete and restore tasks, synced with macOS Reminders. Deleted tasks stay in a local trash for the days set in Settings. A window gives more room.
+- **Notes**: several notes, saved as you type. A window gives more room.
+- **Day progress**: today's events and reminders on one timeline, with an optional bedtime.
+- **Health**: rings for breaks, water and mindful minutes; guided move, breathing and stretch breaks; 20-20-20 eye breaks that wait while a calendar meeting is in progress. Five minutes away from the keyboard count as a break.
+- **Screen time**: time in the foreground app by category, top apps and app switches. Idle time is not counted.
+- **System**: CPU, memory and storage.
 - **Develop**: foreground command of each terminal, switches for your [HostsSwap](https://github.com/mg-i-roc-maz/hosts-swap) profiles, Claude and Codex usage limits, connect and disconnect for Tunnelblick, system VPNs (WireGuard app, IKEv2, L2TP) and wg-quick. Click a terminal to bring it to the front.
+
+Health and screen time data stay on this Mac, in `~/Library/Application Support/NotchDeck`.
 
 The key next to a Tunnelblick configuration sets up automatic login: one click, Touch ID, and the app sends the fixed part plus the current TOTP code. The values stay in your Keychain. Apps cannot read codes stored in Apple Passwords, so the setup key has to be entered once. Keeping it on the same Mac weakens the second factor: check that your organisation allows it.
 
@@ -17,7 +28,7 @@ Switching a hosts profile or a wg-quick tunnel asks for an administrator passwor
 Apple Silicon, macOS 14+. Download `NotchDeck-arm64.zip` from the latest release, unzip it and move the app to Applications.
 The app is not notarized: the first time, open it from System Settings > Privacy & Security > Open Anyway.
 
-macOS will ask for access to Calendar, to the Claude Code item in the Keychain and to control Tunnelblick and Terminal.
+macOS will ask for access to Calendar, Reminders, to the Claude Code item in the Keychain and to control Tunnelblick and Terminal.
 
 ## Build
 

@@ -26,10 +26,25 @@ struct HTTPResult {
 }
 
 private let session = URLSession(configuration: .ephemeral)
+/// Ignores the system proxy: a proxy auto-config file on an unreachable company server stalls every request for its whole timeout.
+private let direct: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.connectionProxyDictionary = [:]
+    return URLSession(configuration: configuration)
+}()
 
+/// Tries a direct connection first, then the system proxy, which networks that block direct traffic need.
 func send(_ request: URLRequest) async -> HTTPResult {
-    var request = request
-    request.timeoutInterval = 15
+    var quick = request
+    quick.timeoutInterval = 6
+    let first = await send(quick, on: direct)
+    if first.status != 0 { return first }
+    var slow = request
+    slow.timeoutInterval = 15
+    return await send(slow, on: session)
+}
+
+private func send(_ request: URLRequest, on session: URLSession) async -> HTTPResult {
     do {
         let (data, response) = try await session.data(for: request)
         let http = response as? HTTPURLResponse

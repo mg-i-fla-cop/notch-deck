@@ -1,64 +1,173 @@
 import EventKit
 import AppKit
+import SwiftUI
 
-struct Meeting: Identifiable {
+/// An event or a reminder from the macOS accounts.
+struct Item: Identifiable {
+    enum Kind { case event, reminder }
     let id: String
+    let itemID: String
+    let kind: Kind
     let title: String
-    let start: Date
-    let end: Date
+    /// Event start, or reminder due date.
+    let start: Date?
+    let end: Date?
+    let allDay: Bool
+    let location: String
+    let notes: String
+    let calendar: String
+    let color: Color
+    let done: Bool
     let link: URL?
+
+    var overdue: Bool {
+        guard kind == .reminder, !done, let start else { return false }
+        return allDay ? start < Calendar.current.startOfDay(for: Date()) : start < Date()
+    }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || [title, location, notes, calendar].contains { $0.localizedCaseInsensitiveContains(query) }
+    }
 }
 
-/// Today's events from the macOS Calendar accounts.
+typealias Meeting = Item
+
+/// Events and reminders, shared by Calendar, To do, Day progress and Health.
 @MainActor
 final class Agenda: ObservableObject {
-    @Published private(set) var meetings: [Meeting] = []
-    @Published private(set) var denied = false
-    private var store = EKEventStore()
-    private var asked = false
+    /// From the start of today, six weeks ahead.
+    @Published private(set) var events: [Item] = []
+    /// Open reminders, plus those completed in the last two weeks.
+    @Published private(set) var reminders: [Item] = []
+    @Published private(set) var eventsDenied = false
+    @Published private(set) var remindersDenied = false
+    private(set) var store = EKEventStore()
+    private var askedEvents = false
+    private var askedReminders = false
     private var lastRead = Date.distantPast
 
-    func refresh() {
-        guard Date().timeIntervalSince(lastRead) > 30 else { return }
-        switch EKEventStore.authorizationStatus(for: .event) {
-        case .fullAccess:
-            denied = false
-            read()
-        case .notDetermined:
-            guard !asked else { return }
-            asked = true
-            store.requestFullAccessToEvents { [weak self] _, _ in
-                Task { @MainActor in
-                    self?.store = EKEventStore()
-                    self?.refresh()
-                }
-            }
-        default:
-            denied = true
+    init() {
+        NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reload(ask: false) }
         }
     }
 
-    private func read() {
-        lastRead = Date()
+    var denied: Bool { eventsDenied }
+
+    /// Today's timed events that have not ended yet.
+    var meetings: [Item] {
         let now = Date()
-        let end = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: now) ?? now
-        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: nil)
-        meetings = store.events(matching: predicate)
-            .filter { !$0.isAllDay && $0.endDate > now && $0.status != .canceled }
+        return Array(events.filter { !$0.allDay && ($0.end ?? now) > now && Calendar.current.isDateInToday($0.start ?? now) }.prefix(4))
+    }
+
+    var inMeeting: Bool {
+        let now = Date()
+        return events.contains { !$0.allDay && ($0.start ?? now) <= now && ($0.end ?? now) > now }
+    }
+
+    func refresh(ask: Bool = true, reminders: Bool = true) {
+        guard Date().timeIntervalSince(lastRead) > 30 else { return }
+        reload(ask: ask, reminders: reminders)
+    }
+
+    func reload(ask: Bool = true, reminders: Bool = true) {
+        lastRead = Date()
+        if access(.event, ask: ask) { events = events(from: Calendar.current.startOfDay(for: Date()), days: 42) }
+        if reminders, access(.reminder, ask: ask) { Task { await readReminders() } }
+    }
+
+    func events(from start: Date, days: Int) -> [Item] {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,
+              let end = Calendar.current.date(byAdding: .day, value: days, to: start) else { return [] }
+        return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+            .filter { $0.status != .canceled }
             .sorted { $0.startDate < $1.startDate }
-            .prefix(4)
-            .map { event in
-                Meeting(id: "\(event.calendarItemIdentifier)-\(event.startDate.timeIntervalSince1970)",
-                        title: event.title ?? L("Senza titolo", "Untitled"),
-                        start: event.startDate, end: event.endDate, link: Self.link(of: event))
+            .map(Agenda.item)
+    }
+
+    private func access(_ type: EKEntityType, ask: Bool) -> Bool {
+        let isEvent = type == .event
+        switch EKEventStore.authorizationStatus(for: type) {
+        case .fullAccess:
+            if isEvent { eventsDenied = false } else { remindersDenied = false }
+            return true
+        case .notDetermined:
+            guard ask, !(isEvent ? askedEvents : askedReminders) else { return false }
+            if isEvent { askedEvents = true } else { askedReminders = true }
+            let done: @Sendable (Bool, Error?) -> Void = { [weak self] _, _ in
+                Task { @MainActor in
+                    // A store created before access was granted keeps returning nothing.
+                    self?.store = EKEventStore()
+                    self?.reload(ask: true, reminders: !isEvent)
+                }
             }
+            if isEvent { store.requestFullAccessToEvents(completion: done) }
+            else { store.requestFullAccessToReminders(completion: done) }
+            return false
+        default:
+            if isEvent { eventsDenied = true } else { remindersDenied = true }
+            return false
+        }
+    }
+
+    private func readReminders() async {
+        let open = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
+        let closed = store.predicateForCompletedReminders(withCompletionDateStarting: Date().addingTimeInterval(-14 * 86400),
+                                                          ending: nil, calendars: nil)
+        let all = await fetch(open) + fetch(closed)
+        reminders = all.sorted { ($0.start ?? .distantFuture) < ($1.start ?? .distantFuture) }
+    }
+
+    private func fetch(_ predicate: NSPredicate) async -> [Item] {
+        await withCheckedContinuation { continuation in
+            store.fetchReminders(matching: predicate) { found in
+                continuation.resume(returning: (found ?? []).map(Agenda.item))
+            }
+        }
+    }
+
+    nonisolated static func item(_ source: EKCalendarItem) -> Item {
+        let color = Color(cgColor: source.calendar?.cgColor ?? CGColor(gray: 0.6, alpha: 1))
+        if let event = source as? EKEvent {
+            return Item(id: "\(event.calendarItemIdentifier)-\(event.startDate.timeIntervalSince1970)",
+                        itemID: event.calendarItemIdentifier, kind: .event,
+                        title: event.title ?? L("Senza titolo", "Untitled"),
+                        start: event.startDate, end: event.endDate, allDay: event.isAllDay,
+                        location: event.location ?? "", notes: event.notes ?? "",
+                        calendar: event.calendar?.title ?? "", color: color, done: false, link: link(of: event))
+        }
+        let reminder = source as! EKReminder
+        let due = reminder.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+        return Item(id: reminder.calendarItemIdentifier, itemID: reminder.calendarItemIdentifier, kind: .reminder,
+                    title: reminder.title ?? L("Senza titolo", "Untitled"), start: due, end: nil,
+                    allDay: reminder.dueDateComponents?.hour == nil,
+                    location: reminder.location ?? "", notes: reminder.notes ?? "",
+                    calendar: reminder.calendar?.title ?? "", color: color, done: reminder.isCompleted, link: nil)
     }
 
     /// First video call address found in the event.
-    private static func link(of event: EKEvent) -> URL? {
+    nonisolated private static func link(of event: EKEvent) -> URL? {
         let text = [event.url?.absoluteString, event.location, event.notes].compactMap { $0 }.joined(separator: "\n")
         let pattern = "https://(teams\\.microsoft\\.com|teams\\.live\\.com|[a-z0-9.-]*zoom\\.us|meet\\.google\\.com)/[^\\s<>\"]+"
         guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
         return URL(string: String(text[range]))
     }
+}
+
+func timeText(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+
+func countdown(to start: Date) -> String {
+    let minutes = Int((start.timeIntervalSinceNow / 60).rounded(.up))
+    if minutes <= 0 { return L("in corso", "now") }
+    if minutes < 60 { return L("tra \(minutes) min", "in \(minutes) min") }
+    if minutes < 24 * 60 { return L("tra \(minutes / 60) h \(minutes % 60) min", "in \(minutes / 60) h \(minutes % 60) min") }
+    return L("tra \(minutes / 1440) g", "in \(minutes / 1440) d")
+}
+
+func dayText(_ date: Date) -> String {
+    let calendar = Calendar.current
+    if calendar.isDateInToday(date) { return L("Oggi", "Today") }
+    if calendar.isDateInTomorrow(date) { return L("Domani", "Tomorrow") }
+    if calendar.isDateInYesterday(date) { return L("Ieri", "Yesterday") }
+    return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
 }
