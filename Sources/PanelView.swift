@@ -277,6 +277,21 @@ struct DevView: View {
                     }
                 }
                 if let problem = vpn.problem { Muted(problem) }
+                if vpn.needsPermission {
+                    HStack {
+                        Muted(L("Tunnelblick: manca il permesso di Automazione", "Tunnelblick: Automation permission missing"))
+                        Spacer()
+                        Chip(title: L("Consenti", "Allow")) { vpn.openAutomationSettings() }
+                    }
+                }
+                if vpn.wireGuardEmpty {
+                    HStack {
+                        Muted(L("WireGuard: macOS non elenca nessun tunnel", "WireGuard: macOS lists no tunnel"))
+                        Spacer()
+                        Chip(title: L("Apri WireGuard", "Open WireGuard")) { vpn.openWireGuard() }
+                    }
+                }
+                Muted(vpn.summary).opacity(0.6)
             }
         }
     }
