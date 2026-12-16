@@ -36,11 +36,17 @@ struct Login: Codable {
 
     func save(_ name: String) -> Bool {
         guard let data = try? JSONEncoder().encode(self) else { return false }
-        SecItemDelete(Login.query(name) as CFDictionary)
-        var item = Login.query(name)
-        item[kSecValueData as String] = data
-        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { return false }
-        UserDefaults.standard.set(Array(Set(Login.configured + [name])), forKey: Login.listKey)
+        // Update in place, so a failed write never loses the login already stored.
+        var status = SecItemUpdate(Login.query(name) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = Login.query(name)
+            item[kSecValueData as String] = data
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { return false }
+        if !Login.configured.contains(name) {
+            UserDefaults.standard.set(Login.configured + [name], forKey: Login.listKey)
+        }
         return true
     }
 

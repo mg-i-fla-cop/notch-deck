@@ -1,7 +1,7 @@
 import Foundation
 
-/// - input: written to standard input, for values that must not show up in the process list.
 /// Runs a tool (10 s timeout by default) and returns exit status and standard output.
+/// - input: written to standard input, for values that must not show up in the process list.
 func runTool(_ path: String, _ arguments: [String], timeout: TimeInterval = 10,
              input: String? = nil) -> (status: Int32, output: String) {
     let process = Process()
@@ -10,12 +10,14 @@ func runTool(_ path: String, _ arguments: [String], timeout: TimeInterval = 10,
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
-    let source = input.map { _ in Pipe() }
-    if let source { process.standardInput = source }
+    let stdin = input.map { _ in Pipe() }
+    if let stdin { process.standardInput = stdin }
     do { try process.run() } catch { return (-1, "") }
-    if let source, let input {
-        source.fileHandleForWriting.write(Data(input.utf8))
-        try? source.fileHandleForWriting.close()
+    if let stdin, let input {
+        // A tool that exits before reading must not take the app down with a broken pipe.
+        signal(SIGPIPE, SIG_IGN)
+        try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+        try? stdin.fileHandleForWriting.close()
     }
     let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
