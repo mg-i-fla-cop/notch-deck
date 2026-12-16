@@ -1,0 +1,155 @@
+import AppKit
+
+enum VPNKind: String {
+    case tunnelblick, system, wgQuick
+}
+
+enum VPNState {
+    case off, on, changing
+}
+
+struct Connection: Identifiable {
+    var id: String { "\(kind.rawValue):\(target)" }
+    let kind: VPNKind
+    let name: String
+    let target: String      // Tunnelblick name, system service UUID or wg-quick file
+    let detail: String
+    var state: VPNState
+}
+
+/// VPNs from Tunnelblick, from macOS itself (WireGuard app, IKEv2, L2TP and similar) and from wg-quick.
+@MainActor
+final class VPN: ObservableObject {
+    @Published private(set) var connections: [Connection] = []
+    @Published private(set) var problem: String?
+    private var pending: Set<String> = []
+    private var loading = false
+
+    private nonisolated static let tunnelblickID = "net.tunnelblick.tunnelblick"
+
+    func refresh() {
+        guard !loading else { return }
+        loading = true
+        // Never launch Tunnelblick just to look at it.
+        let tunnelblickRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.tunnelblickID).isEmpty
+        Task { @MainActor in
+            let found = await Task.detached {
+                VPN.tunnelblick(running: tunnelblickRunning) + VPN.system() + VPN.wgQuick()
+            }.value
+            connections = found.map { connection in
+                var copy = connection
+                if pending.contains(copy.id) { copy.state = .changing }
+                return copy
+            }
+            loading = false
+        }
+    }
+
+    private nonisolated static func tunnelblick(running: Bool) -> [Connection] {
+        var states: [(String, VPNState)] = []
+        if running {
+            let script = """
+            tell application "Tunnelblick"
+                set out to ""
+                repeat with c in configurations
+                    set out to out & (name of c) & tab & (state of c) & linefeed
+                end repeat
+                return out
+            end tell
+            """
+            states = runTool("/usr/bin/osascript", ["-e", script]).output.split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "\t").map(String.init)
+                guard parts.count == 2 else { return nil }
+                return (parts[0], parts[1] == "CONNECTED" ? .on : parts[1] == "EXITING" ? .off : .changing)
+            }
+        } else {
+            // Not running: read the configuration names from disk.
+            let folders = [supportFolder.appendingPathComponent("Tunnelblick/Configurations").path,
+                           "/Library/Application Support/Tunnelblick/Shared"]
+            for folder in folders {
+                let files = FileManager.default.enumerator(atPath: folder)
+                while let file = files?.nextObject() as? String {
+                    guard file.hasSuffix(".tblk") else { continue }
+                    files?.skipDescendants()
+                    states.append((String(file.dropLast(5)), .off))
+                }
+            }
+        }
+        return states.map { Connection(kind: .tunnelblick, name: $0.0, target: $0.0, detail: "Tunnelblick", state: $0.1) }
+    }
+
+    private nonisolated static func system() -> [Connection] {
+        let output = runTool("/usr/sbin/scutil", ["--nc", "list"]).output
+        return output.split(separator: "\n").compactMap { raw in
+            let line = String(raw)
+            guard let open = line.firstIndex(of: "("), let close = line.firstIndex(of: ")"), open < close,
+                  let uuid = line.range(of: "[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", options: .regularExpression),
+                  let first = line.firstIndex(of: "\""), let last = line.lastIndex(of: "\""), first < last else { return nil }
+            let status = line[line.index(after: open)..<close]
+            let state: VPNState = status == "Connected" ? .on : status == "Disconnected" || status == "Invalid" ? .off : .changing
+            let detail = line.lowercased().contains("wireguard") ? "WireGuard" : L("VPN di sistema", "System VPN")
+            return Connection(kind: .system, name: String(line[line.index(after: first)..<last]),
+                              target: String(line[uuid]), detail: detail, state: state)
+        }
+    }
+
+    private nonisolated static func wgQuick() -> [Connection] {
+        guard wgTool() != nil else { return [] }
+        var seen: Set<String> = []
+        return ["/opt/homebrew/etc/wireguard", "/usr/local/etc/wireguard", "/etc/wireguard"].flatMap { folder in
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+            return files.sorted().compactMap { file -> Connection? in
+                guard file.hasSuffix(".conf") else { return nil }
+                let name = String(file.dropLast(5))
+                guard seen.insert(name).inserted else { return nil }
+                let up = FileManager.default.fileExists(atPath: "/var/run/wireguard/\(name).name")
+                return Connection(kind: .wgQuick, name: name, target: "\(folder)/\(file)",
+                                  detail: "wg-quick", state: up ? .on : .off)
+            }
+        }
+    }
+
+    private nonisolated static func wgTool() -> String? {
+        ["/opt/homebrew/bin/wg-quick", "/usr/local/bin/wg-quick"].first {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
+    }
+
+    func toggle(_ connection: Connection) {
+        guard !pending.contains(connection.id), connection.state != .changing || connection.kind != .wgQuick else { return }
+        // A connection that is still being made is cancelled by the same button.
+        let connect = connection.state == .off
+        problem = nil
+        pending.insert(connection.id)
+        Task { @MainActor in
+            let done = await Task.detached { VPN.run(connection, connect: connect) }.value
+            if !done {
+                problem = L("\(connection.name): operazione non riuscita o annullata",
+                            "\(connection.name): failed or cancelled")
+            }
+            pending.remove(connection.id)
+            refresh()
+        }
+    }
+
+    /// Names and paths are passed as arguments, never pasted into a script.
+    private nonisolated static func run(_ connection: Connection, connect: Bool) -> Bool {
+        switch connection.kind {
+        case .tunnelblick:
+            let verb = connect ? "connect" : "disconnect"
+            return runTool("/usr/bin/osascript", ["-e", "on run argv",
+                                                  "-e", "tell application \"Tunnelblick\" to \(verb) (item 1 of argv)",
+                                                  "-e", "end run", connection.target], timeout: 60).status == 0
+        case .system:
+            return runTool("/usr/sbin/scutil", ["--nc", connect ? "start" : "stop", connection.target]).status == 0
+        case .wgQuick:
+            guard let tool = wgTool() else { return false }
+            let command = "do shell script \"PATH=\" & quoted form of (item 1 of argv) & \":/usr/bin:/bin:/usr/sbin:/sbin \" & "
+                + "quoted form of (item 2 of argv) & \" \(connect ? "up" : "down") \" & quoted form of (item 3 of argv) & "
+                + "\" >/dev/null 2>&1\" with administrator privileges"
+            return runTool("/usr/bin/osascript", ["-e", "on run argv", "-e", command, "-e", "end run",
+                                                  (tool as NSString).deletingLastPathComponent, tool, connection.target],
+                           timeout: 120).status == 0
+        }
+    }
+}

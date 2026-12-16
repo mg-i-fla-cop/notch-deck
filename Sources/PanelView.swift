@@ -82,6 +82,7 @@ struct PanelView: View {
             } else {
                 DevView(terminals: model.terminals, hosts: model.hosts, limits: model.limits, vpn: model.vpn)
             }
+            UpdateRow(updater: model.updater)
         }
         .padding(.horizontal, 16).padding(.bottom, 16).padding(.top, model.topInset + 6)
         .frame(width: PanelController.width)
@@ -183,6 +184,31 @@ struct TodayView: View {
     }
 }
 
+struct UpdateRow: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch updater.status {
+            case .checking: Muted(L("Controllo aggiornamenti…", "Checking for updates…"))
+            case .installing: Muted(L("Installazione dell'aggiornamento…", "Installing the update…"))
+            case .upToDate: Muted(L("Sei aggiornato", "You are up to date"))
+            case .failed(let text): Muted(text)
+            case .idle:
+                if let release = updater.available {
+                    Muted(L("Disponibile la versione \(release.version)", "Version \(release.version) is available"))
+                    Chip(title: L("Aggiorna e riavvia", "Update and restart"), color: .blue) { updater.install() }
+                }
+            }
+            Spacer()
+            Button { updater.check(manual: true) } label: { Muted("v" + updater.current) }
+                .buttonStyle(.plain)
+                .help(L("Controlla aggiornamenti", "Check for updates"))
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
 struct DevView: View {
     @ObservedObject var terminals: Terminals
     @ObservedObject var hosts: Hosts
@@ -194,26 +220,33 @@ struct DevView: View {
             Card(title: L("Terminali", "Terminals"), icon: "terminal") {
                 if terminals.sessions.isEmpty { Muted(L("Nessun terminale aperto", "No open terminal")) }
                 ForEach(terminals.sessions.prefix(5)) { session in
-                    HStack(spacing: 10) {
-                        Circle().fill(session.busy ? Color.green : Color.gray).frame(width: 8, height: 8)
-                        Text(session.command).font(.system(size: 12, design: .monospaced))
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Muted(session.busy ? L("in esecuzione", "running") : L("pronto", "idle"))
+                    Button { terminals.focus(session) } label: {
+                        HStack(spacing: 10) {
+                            Circle().fill(session.busy ? Color.green : Color.gray).frame(width: 8, height: 8)
+                            Text(session.command).font(.system(size: 12, design: .monospaced))
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Muted(session.busy ? L("in esecuzione", "running") : L("pronto", "idle"))
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help(L("Porta in primo piano", "Bring to front"))
                 }
+                Chip(title: L("Nuovo terminale", "New terminal")) { terminals.openNew() }
             }
             HStack(alignment: .top, spacing: 10) {
                 Card(title: "HostsSwap", icon: "server.rack") {
                     if hosts.profiles.isEmpty { Muted(L("Nessun profilo", "No profile")) }
-                    ForEach(hosts.profiles.prefix(5)) { profile in
+                    ForEach(hosts.profiles.prefix(8)) { profile in
                         HStack {
                             Text(profile.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                             Spacer()
-                            Muted(profile.active ? L("attivo", "active") : L("spento", "off"))
-                            Circle().fill(profile.active ? Color.green : Color.gray).frame(width: 8, height: 8)
+                            Toggle("", isOn: Binding(get: { profile.active }, set: { _ in hosts.toggle(profile) }))
+                                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                         }
                     }
+                    if let problem = hosts.problem { Muted(problem) }
                     Chip(title: L("Apri HostsSwap", "Open HostsSwap")) { hosts.openApp() }
                 }
                 Card(title: L("Limiti AI", "AI limits"), icon: "gauge.medium") {
@@ -223,26 +256,28 @@ struct DevView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Card(title: "VPN", icon: "lock.shield") {
-                if !vpn.running {
-                    HStack {
-                        Muted(L("Tunnelblick non è aperto", "Tunnelblick is not running"))
-                        Spacer()
-                        Chip(title: L("Apri Tunnelblick", "Open Tunnelblick")) { vpn.openApp() }
-                    }
-                }
-                ForEach(vpn.connections) { connection in
+                if vpn.connections.isEmpty { Muted(L("Nessuna VPN trovata", "No VPN found")) }
+                ForEach(vpn.connections.prefix(8)) { connection in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(connection.name).font(.system(size: 13, weight: .semibold))
-                            Muted(connection.connected ? L("Connessa", "Connected")
-                                  : connection.idle ? L("Disconnessa", "Disconnected") : L("In corso…", "Working…"))
+                            Text(connection.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Muted("\(connection.detail) · \(status(connection.state))")
                         }
                         Spacer()
-                        Chip(title: connection.idle ? L("Connetti", "Connect") : L("Disconnetti", "Disconnect"),
-                             color: connection.idle ? .blue : chipColor) { vpn.toggle(connection) }
+                        Chip(title: connection.state == .off ? L("Connetti", "Connect") : L("Disconnetti", "Disconnect"),
+                             color: connection.state == .off ? .blue : chipColor) { vpn.toggle(connection) }
                     }
                 }
+                if let problem = vpn.problem { Muted(problem) }
             }
+        }
+    }
+
+    private func status(_ state: VPNState) -> String {
+        switch state {
+        case .on: return L("connessa", "connected")
+        case .off: return L("disconnessa", "disconnected")
+        case .changing: return L("in corso…", "working…")
         }
     }
 

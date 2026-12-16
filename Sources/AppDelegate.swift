@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(menu, L("Apri il pannello", "Open panel"), #selector(openPanel))
         let login = add(menu, L("Apri all'avvio", "Open at login"), #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        add(menu, L("Controlla aggiornamenti…", "Check for updates…"), #selector(checkUpdates))
         menu.addItem(.separator())
         add(menu, L("Esci da NotchDeck", "Quit NotchDeck"), #selector(quit))
     }
@@ -34,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openPanel() { controller.openFromMenu() }
+
+    @objc private func checkUpdates() {
+        controller.openFromMenu()
+        model.updater.check(manual: true)
+    }
 
     @objc private func toggleLogin() {
         do {

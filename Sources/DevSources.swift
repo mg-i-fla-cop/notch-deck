@@ -38,21 +38,79 @@ final class Terminals: ObservableObject {
         }
         return found.values.sorted { ($0.busy ? 0 : 1, $0.id) < ($1.busy ? 0 : 1, $1.id) }
     }
+
+    /// Brings the window or tab that owns this tty to the front (Terminal or iTerm2).
+    func focus(_ session: Session) {
+        let tty = "/dev/" + session.id
+        var scripts: [String] = []
+        if isRunning("com.apple.Terminal") {
+            scripts.append("""
+            on run argv
+                tell application "Terminal"
+                    repeat with w in windows
+                        repeat with t in tabs of w
+                            if (tty of t) is (item 1 of argv) then
+                                set selected of t to true
+                                set index of w to 1
+                                activate
+                            end if
+                        end repeat
+                    end repeat
+                end tell
+            end run
+            """)
+        }
+        if isRunning("com.googlecode.iterm2") {
+            scripts.append("""
+            on run argv
+                tell application "iTerm2"
+                    repeat with w in windows
+                        repeat with t in tabs of w
+                            repeat with s in sessions of t
+                                if (tty of s) is (item 1 of argv) then
+                                    select w
+                                    select t
+                                    select s
+                                    activate
+                                end if
+                            end repeat
+                        end repeat
+                    end repeat
+                end tell
+            end run
+            """)
+        }
+        let found = scripts
+        Task.detached { for script in found { _ = runTool("/usr/bin/osascript", ["-e", script, tty], timeout: 60) } }
+    }
+
+    func openNew() {
+        _ = runTool("/usr/bin/open", ["-a", "Terminal", NSHomeDirectory()])
+    }
+
+    private func isRunning(_ bundle: String) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty
+    }
 }
 
-// MARK: - HostsSwap (read only: changing /etc/hosts stays in HostsSwap)
+// MARK: - Hosts (profiles made in HostsSwap, switched from here)
 
 struct HostProfile: Identifiable {
     let id: String
     let name: String
+    let content: String
     let active: Bool
 }
 
 @MainActor
 final class Hosts: ObservableObject {
     @Published private(set) var profiles: [HostProfile] = []
+    @Published private(set) var problem: String?
+    private let helper = Privileged()
 
-    private struct Saved: Decodable { let id: String; let name: String }
+    private struct Saved: Decodable { let id: String; let name: String; let content: String }
+
+    private func hostsData() -> Data { (try? Data(contentsOf: URL(fileURLWithPath: "/etc/hosts"))) ?? Data() }
 
     func refresh() {
         let file = supportFolder.appendingPathComponent("HostsSwap/profiles.json")
@@ -61,71 +119,43 @@ final class Hosts: ObservableObject {
             profiles = []
             return
         }
-        let hosts = (try? String(contentsOfFile: "/etc/hosts", encoding: .utf8)) ?? ""
-        let headers = Set(hosts.split(whereSeparator: \.isNewline).map(String.init))
-        profiles = saved.map { HostProfile(id: $0.id, name: $0.name, active: headers.contains("# --- \($0.name) ---")) }
+        let applied = HostsComposer.appliedNames(in: String(decoding: hostsData(), as: UTF8.self))
+        profiles = saved.map {
+            HostProfile(id: $0.id, name: $0.name, content: $0.content,
+                        active: applied.contains(HostsComposer.headerName($0.name)))
+        }
+    }
+
+    /// Rewrites only the HostsSwap block of /etc/hosts, with a backup and a change check.
+    func toggle(_ profile: HostProfile) {
+        problem = nil
+        refresh()
+        let disk = hostsData()
+        guard !disk.isEmpty, let base = HostsComposer.base(of: String(decoding: disk, as: UTF8.self)) else {
+            problem = L("Non riesco a leggere /etc/hosts o il blocco HostsSwap è danneggiato.",
+                        "Cannot read /etc/hosts, or the HostsSwap block is damaged.")
+            return
+        }
+        let wanted = profiles.filter { $0.id == profile.id ? !profile.active : $0.active }
+        if let bad = wanted.first(where: { !HostsComposer.issues(in: $0.content).isEmpty }) {
+            problem = L("\(bad.name): righe non valide, correggile in HostsSwap.",
+                        "\(bad.name): invalid lines, fix them in HostsSwap.")
+            return
+        }
+        let content = HostsComposer.compose(base: base, sections: wanted.map {
+            HostsComposer.Section(name: $0.name, content: $0.content)
+        })
+        do {
+            NSApp.activate(ignoringOtherApps: true)
+            try helper.writeHosts(content, expected: disk)
+        } catch {
+            problem = error.localizedDescription
+        }
+        refresh()
     }
 
     func openApp() {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "local.hostsswap") else { return }
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-    }
-}
-
-// MARK: - VPN (Tunnelblick)
-
-struct Connection: Identifiable {
-    var id: String { name }
-    let name: String
-    let state: String
-    var connected: Bool { state == "CONNECTED" }
-    var idle: Bool { state == "EXITING" }
-}
-
-@MainActor
-final class VPN: ObservableObject {
-    @Published private(set) var connections: [Connection] = []
-    @Published private(set) var running = false
-    private var loading = false
-
-    func refresh() {
-        // Never launch Tunnelblick just to look at it.
-        running = !NSRunningApplication.runningApplications(withBundleIdentifier: "net.tunnelblick.tunnelblick").isEmpty
-        guard running else { connections = []; return }
-        guard !loading else { return }
-        loading = true
-        Task { @MainActor in
-            connections = await Task.detached { VPN.read() }.value
-            loading = false
-        }
-    }
-
-    nonisolated static func read() -> [Connection] {
-        let script = """
-        tell application "Tunnelblick"
-            set out to ""
-            repeat with c in configurations
-                set out to out & (name of c) & tab & (state of c) & linefeed
-            end repeat
-            return out
-        end tell
-        """
-        return runTool("/usr/bin/osascript", ["-e", script]).output.split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: "\t").map(String.init)
-            return parts.count == 2 ? Connection(name: parts[0], state: parts[1]) : nil
-        }
-    }
-
-    func toggle(_ connection: Connection) {
-        let verb = connection.idle ? "connect" : "disconnect"
-        // The name is passed as an argument, never pasted into the script.
-        let script = ["-e", "on run argv", "-e", "tell application \"Tunnelblick\" to \(verb) (item 1 of argv)",
-                      "-e", "end run", connection.name]
-        Task.detached { _ = runTool("/usr/bin/osascript", script) }
-    }
-
-    func openApp() {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "net.tunnelblick.tunnelblick") else { return }
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 }
