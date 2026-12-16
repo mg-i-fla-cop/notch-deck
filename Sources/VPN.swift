@@ -121,8 +121,17 @@ final class VPN: ObservableObject {
         let connect = connection.state == .off
         problem = nil
         pending.insert(connection.id)
+        let automatic = connect && connection.kind == .tunnelblick && Login.configured.contains(connection.target)
         Task { @MainActor in
-            let done = await Task.detached { VPN.run(connection, connect: connect) }.value
+            var done = false
+            if automatic {
+                if await Login.confirm(L("connettere \(connection.name)", "connect \(connection.name)")),
+                   let login = Login.load(connection.target) {
+                    done = await Task.detached { await VPN.logIn(connection.target, login) }.value
+                }
+            } else {
+                done = await Task.detached { VPN.run(connection, connect: connect) }.value
+            }
             if !done {
                 problem = L("\(connection.name): operazione non riuscita o annullata",
                             "\(connection.name): failed or cancelled")
@@ -130,6 +139,37 @@ final class VPN: ObservableObject {
             pending.remove(connection.id)
             refresh()
         }
+    }
+
+    /// Hands Tunnelblick a fresh password, connects, then removes the saved credentials.
+    private nonisolated static func logIn(_ name: String, _ login: Login) async -> Bool {
+        // A code about to expire would be refused by the server.
+        let left = login.totp.secondsLeft()
+        if left < 4 { try? await Task.sleep(for: .seconds(left + 0.5)) }
+        func quoted(_ text: String) -> String {
+            "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        // The script goes through standard input, so the password never appears among the arguments.
+        let script = """
+        tell application "Tunnelblick"
+            save username \(quoted(login.username)) for \(quoted(name))
+            save password \(quoted(login.password())) for \(quoted(name))
+            connect \(quoted(name))
+        end tell
+        """
+        let started = runTool("/usr/bin/osascript", ["-"], timeout: 60, input: script).status == 0
+        var connected = false
+        if started {
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .seconds(1))
+                if tunnelblick(running: true).first(where: { $0.target == name })?.state == .on {
+                    connected = true
+                    break
+                }
+            }
+        }
+        _ = runTool("/usr/bin/osascript", ["-"], input: "tell application \"Tunnelblick\" to delete all credentials for \(quoted(name))")
+        return connected
     }
 
     /// Names and paths are passed as arguments, never pasted into a script.
