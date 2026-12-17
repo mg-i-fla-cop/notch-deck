@@ -1,0 +1,270 @@
+import SwiftUI
+
+/// The sections of the panel, reached from the icon bar.
+enum Module: String, CaseIterable, Identifiable {
+    case today, calendar, todo, notes, shelf, day, health, screenTime, system, dev, settings
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .today: return "square.grid.2x2"
+        case .calendar: return "calendar"
+        case .todo: return "checklist"
+        case .notes: return "note.text"
+        case .shelf: return "tray.and.arrow.down"
+        case .day: return "chart.bar.doc.horizontal"
+        case .health: return "heart"
+        case .screenTime: return "hourglass"
+        case .system: return "cpu"
+        case .dev: return "chevron.left.forwardslash.chevron.right"
+        case .settings: return "gearshape"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .today: return "Dashboard"
+        case .calendar: return L("Calendario", "Calendar")
+        case .todo: return L("Da fare", "To do")
+        case .notes: return L("Note", "Notes")
+        case .shelf: return "Shelf"
+        case .day: return L("Avanzamento giornata", "Day progress")
+        case .health: return L("Salute", "Health")
+        case .screenTime: return L("Tempo di utilizzo", "Screen time")
+        case .system: return L("Sistema", "System")
+        case .dev: return L("Sviluppo", "Develop")
+        case .settings: return L("Impostazioni", "Settings")
+        }
+    }
+}
+
+private func stored<T>(_ key: String, _ fallback: T) -> T { UserDefaults.standard.object(forKey: key) as? T ?? fallback }
+private func store(_ key: String, _ value: Any) { UserDefaults.standard.set(value, forKey: key) }
+
+@MainActor
+final class Settings: ObservableObject {
+    @Published private(set) var disabled = Set(stored("disabledModules", [String]())) {
+        didSet { store("disabledModules", Array(disabled)) }
+    }
+    /// 0 = dark glass, 1 = clear glass.
+    @Published var transparency: Double = stored("transparency", 0.45) { didSet { store("transparency", transparency) } }
+    @Published var trashDays: Int = stored("trashDays", 30) { didSet { store("trashDays", trashDays) } }
+    @Published var dayEvents: Bool = stored("dayEvents", true) { didSet { store("dayEvents", dayEvents) } }
+    @Published var dayReminders: Bool = stored("dayReminders", true) { didSet { store("dayReminders", dayReminders) } }
+    @Published var bedtimeOn: Bool = stored("bedtimeOn", false) { didSet { store("bedtimeOn", bedtimeOn) } }
+    @Published var bedtimeHour: Int = stored("bedtimeHour", 23) { didSet { store("bedtimeHour", bedtimeHour) } }
+    @Published var breakGoal: Int = stored("breakGoal", 6) { didSet { store("breakGoal", breakGoal) } }
+    @Published var waterGoal: Int = stored("waterGoal", 8) { didSet { store("waterGoal", waterGoal) } }
+    @Published var mindfulGoal: Int = stored("mindfulGoal", 5) { didSet { store("mindfulGoal", mindfulGoal) } }
+    /// Minutes between 20-20-20 eye breaks; 0 turns them off.
+    @Published var eyeMinutes: Int = stored("eyeMinutes", 20) { didSet { store("eyeMinutes", eyeMinutes) } }
+    @Published var city: String = stored("city", "") { didSet { store("city", city) } }
+    @Published var hideWidgetHeaders: Bool = stored("hideWidgetHeaders", false) { didSet { store("hideWidgetHeaders", hideWidgetHeaders) } }
+    @Published var workStart: Int = stored("workStart", 9) { didSet { store("workStart", workStart) } }
+    @Published var workEnd: Int = stored("workEnd", 18) { didSet { store("workEnd", workEnd) } }
+
+    func isOn(_ module: Module) -> Bool { module == .settings || !disabled.contains(module.rawValue) }
+    var enabled: [Module] { Module.allCases.filter(isOn) }
+
+    func set(_ module: Module, _ on: Bool) {
+        guard module != .settings else { return }
+        // Settings alone is not a useful panel: keep at least one content module.
+        if !on && enabled.count <= 2 { return }
+        if on { disabled.remove(module.rawValue) } else { disabled.insert(module.rawValue) }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var settings: Settings
+    @ObservedObject var dashboard: Dashboard
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                Card(title: "Dashboard", icon: "square.grid.2x2") {
+                    HStack {
+                        TextField(L("Città (vuoto: posizione)", "City (empty: location)"), text: $settings.city)
+                            .textFieldStyle(.roundedBorder).frame(width: 180)
+                        Spacer()
+                        Stepper(L("Giornata \(settings.workStart):00–\(settings.workEnd):00", "Workday \(settings.workStart):00–\(settings.workEnd):00"),
+                                value: $settings.workStart, in: 0...max(0, settings.workEnd - 1))
+                        Stepper("", value: $settings.workEnd, in: (settings.workStart + 1)...24).labelsHidden()
+                    }
+                    Toggle(L("Nascondi le intestazioni dei widget", "Hide widget headers"), isOn: $settings.hideWidgetHeaders)
+                    Divider()
+                    HStack {
+                        Text(L("Profilo", "Profile"))
+                        TextField("", text: $dashboard.current.name).textFieldStyle(.roundedBorder).frame(width: 140)
+                        Spacer()
+                    }
+                    Toggle(L("Attiva automaticamente in queste ore", "Turn on automatically during these hours"), isOn: $dashboard.current.auto)
+                    if dashboard.current.auto {
+                        HStack {
+                            Stepper(L("Dalle \(dashboard.current.from):00", "From \(dashboard.current.from):00"), value: $dashboard.current.from, in: 0...23)
+                            Spacer()
+                            Stepper(L("alle \(dashboard.current.to):00", "to \(dashboard.current.to):00"), value: $dashboard.current.to, in: 0...23)
+                        }
+                    }
+                }
+                .font(.system(size: 12))
+                Card(title: L("Moduli", "Modules"), icon: "square.grid.3x3") {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
+                        ForEach(Module.allCases.filter { $0 != .settings }) { module in
+                            Toggle(isOn: Binding(get: { settings.isOn(module) }, set: { settings.set(module, $0) })) {
+                                Label(module.title, systemImage: module.icon).font(.system(size: 12))
+                            }
+                        }
+                    }
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(spacing: 10) {
+                        Card(title: L("Aspetto", "Appearance"), icon: "circle.lefthalf.filled") {
+                            HStack {
+                                Text(L("Trasparenza vetro", "Glass transparency")).font(.system(size: 12))
+                                Spacer()
+                                Muted("\(Int(settings.transparency * 100))%")
+                            }
+                            Slider(value: $settings.transparency, in: 0...1) {
+                                Text(L("Trasparenza vetro", "Glass transparency"))
+                            } minimumValueLabel: { Image(systemName: "circle.fill") } maximumValueLabel: { Image(systemName: "circle") }
+                            .labelsHidden().controlSize(.small)
+                        }
+                        Card(title: L("Da fare", "To do"), icon: "trash") {
+                            Stepper(L("Cestino: \(settings.trashDays) giorni", "Trash: \(settings.trashDays) days"),
+                                    value: $settings.trashDays, in: 1...90).font(.system(size: 12))
+                        }
+                    }
+                    Card(title: L("Avanzamento giornata", "Day progress"), icon: "chart.bar.doc.horizontal") {
+                        Toggle(L("Eventi", "Events"), isOn: $settings.dayEvents)
+                        Toggle(L("Promemoria", "Reminders"), isOn: $settings.dayReminders)
+                        Toggle(L("Ora di dormire", "Bedtime"), isOn: $settings.bedtimeOn)
+                        if settings.bedtimeOn {
+                            Stepper(L("Alle \(settings.bedtimeHour):00", "At \(settings.bedtimeHour):00"),
+                                    value: $settings.bedtimeHour, in: 18...23)
+                        }
+                    }
+                    .font(.system(size: 12))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Card(title: L("Salute", "Health"), icon: "heart") {
+                    Stepper(L("Pause al giorno: \(settings.breakGoal)", "Breaks a day: \(settings.breakGoal)"),
+                            value: $settings.breakGoal, in: 1...20)
+                    Stepper(L("Bicchieri d'acqua: \(settings.waterGoal)", "Glasses of water: \(settings.waterGoal)"),
+                            value: $settings.waterGoal, in: 1...16)
+                    Stepper(L("Minuti di calma: \(settings.mindfulGoal)", "Mindful minutes: \(settings.mindfulGoal)"),
+                            value: $settings.mindfulGoal, in: 1...30)
+                    Picker(L("Pausa occhi 20-20-20", "20-20-20 eye break"), selection: $settings.eyeMinutes) {
+                        Text(L("Spenta", "Off")).tag(0)
+                        ForEach([20, 30, 45, 60], id: \.self) { Text(L("Ogni \($0) min", "Every \($0) min")).tag($0) }
+                    }
+                }
+                .font(.system(size: 12))
+            }
+        }
+        .toggleStyle(TrailingSwitch())
+        .frame(height: 300, alignment: .top)
+    }
+}
+
+/// A switch pushed to the right edge, with its label on the left.
+struct TrailingSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+            Spacer(minLength: 8)
+            Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Bigger windows for the modules. Clicking the same button again closes the window.
+@MainActor
+enum Windows {
+    private static var open: [String: NSWindow] = [:]
+
+    static func toggle<V: View>(_ id: String, _ title: String, size: NSSize, @ViewBuilder _ view: () -> V) {
+        if let window = open[id], window.isVisible {
+            window.close()
+            return
+        }
+        let window = open[id] ?? NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                                          styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                                          backing: .buffered, defer: false)
+        if open[id] == nil {
+            window.title = title
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentViewController = NSHostingController(rootView: view().padding(16))
+            window.setContentSize(size)
+            window.center()
+            window.setFrameAutosaveName("NotchDeck.\(id)")
+            open[id] = window
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+/// Small round icon button used in module headers.
+struct IconButton: View {
+    let symbol: String
+    let help: String
+    var active = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                .frame(width: 26, height: 26)
+                .background(active ? Color.blue : Color.white.opacity(0.1), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// Title row shared by the modules.
+struct ModuleHeader<Trailing: View>: View {
+    let title: String
+    var detail = ""
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 16, weight: .bold))
+            if !detail.isEmpty { Muted(detail) }
+            Spacer()
+            trailing
+        }
+    }
+}
+
+/// A left-aligned column that fills the width, so lists inside a ScrollView start at the left edge.
+struct LeadingStack<Content: View>: View {
+    var spacing: CGFloat
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) { content }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Says which privacy setting is off and opens its page in System Settings.
+struct PrivacyLink: View {
+    let name: String
+    let pane: String
+    init(_ name: String, pane: String) { self.name = name; self.pane = pane }
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+        } label: {
+            Label(L("NotchDeck non ha accesso a \(name): apri le impostazioni e attivalo", "NotchDeck has no access to \(name): open the settings and turn it on"),
+                  systemImage: "lock.trianglebadge.exclamationmark")
+                .font(.system(size: 12)).foregroundStyle(.orange)
+        }
+        .buttonStyle(.plain)
+    }
+}

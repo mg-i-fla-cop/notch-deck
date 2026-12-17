@@ -26,10 +26,25 @@ struct HTTPResult {
 }
 
 private let session = URLSession(configuration: .ephemeral)
+/// Ignores the system proxy: a proxy auto-config file on an unreachable company server stalls every request for its whole timeout.
+private let direct: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.connectionProxyDictionary = [:]
+    return URLSession(configuration: configuration)
+}()
 
+/// Tries a direct connection first, then the system proxy, which networks that block direct traffic need.
 func send(_ request: URLRequest) async -> HTTPResult {
-    var request = request
-    request.timeoutInterval = 15
+    var quick = request
+    quick.timeoutInterval = 6
+    let first = await send(quick, on: direct)
+    if first.status != 0 { return first }
+    var slow = request
+    slow.timeoutInterval = 15
+    return await send(slow, on: session)
+}
+
+private func send(_ request: URLRequest, on session: URLSession) async -> HTTPResult {
     do {
         let (data, response) = try await session.data(for: request)
         let http = response as? HTTPURLResponse
@@ -157,7 +172,7 @@ func fetchClaude() async -> Outcome {
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        request.setValue("NotchDeck/0.7", forHTTPHeaderField: "User-Agent")
+        request.setValue("NotchDeck/0.8", forHTTPHeaderField: "User-Agent")
         let result = await send(request)
         if let failed = problem(result) { return failed }
         guard let root = result.json as? [String: Any] else {
@@ -186,7 +201,7 @@ func fetchCodex() async -> Outcome {
         request.setValue(account, forHTTPHeaderField: "ChatGPT-Account-Id")
     }
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.setValue("NotchDeck/0.7", forHTTPHeaderField: "User-Agent")
+    request.setValue("NotchDeck/0.8", forHTTPHeaderField: "User-Agent")
     let result = await send(request)
     if let failed = problem(result) { return failed }
     guard let root = result.json as? [String: Any] else {

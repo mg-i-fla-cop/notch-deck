@@ -1,30 +1,52 @@
 import AppKit
 import Combine
 
-enum Tab: String { case today, dev }
-
 @MainActor
 final class Model: ObservableObject {
-    @Published var tab = Tab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .today {
+    @Published var module = Module(rawValue: UserDefaults.standard.string(forKey: "module") ?? "") ?? (UserDefaults.standard.string(forKey: "tab") == "dev" ? .dev : .today) {
         didSet {
-            UserDefaults.standard.set(tab.rawValue, forKey: "tab")
+            UserDefaults.standard.set(module.rawValue, forKey: "module")
             refresh()
         }
     }
     @Published var draft = ""
+    @Published var dropTargeted = false
     var draftInProgress: Bool { !draft.isEmpty }
+    /// Keeps the panel open while a note is being written or files are being shared.
+    var keepOpen: Bool { draftInProgress || shelf.busy }
 
+    let settings = Settings()
     let agenda = Agenda()
     let focus = FocusTimer()
     let system = SystemStats()
     let notes = Notes()
+    let shelf = Shelf()
     let terminals = Terminals()
     let hosts = Hosts()
     let limits = Limits()
     let vpn = VPN()
     let updater = Updater()
+    let dashboard = Dashboard()
+    let media = Media()
+    /// Created at launch so Keep awake comes back after a restart.
+    let quickActions = QuickActions()
+    lazy var weather = Weather(settings: settings)
+    lazy var tasks = Tasks(agenda: agenda, settings: settings)
+    lazy var health = Health(settings: settings, agenda: agenda)
+    lazy var screenTime = ScreenTime(settings: settings)
 
     private var timer: Timer?
+    private var watch: AnyCancellable?
+
+    init() {
+        _ = health // starts the break and eye timers at launch
+        _ = screenTime
+        // Settings changes redraw the panel, which observes the model.
+        watch = settings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    }
+
+    /// The module on screen: the saved one, or the first enabled one if it was turned off.
+    var current: Module { settings.isOn(module) ? module : settings.enabled.first ?? .settings }
 
     /// Data is refreshed only while the panel is on screen.
     func opened() {
@@ -39,19 +61,41 @@ final class Model: ObservableObject {
     func closed() {
         timer?.invalidate()
         timer = nil
+        notes.save()
+        if current == .notes { notes.sync() }
     }
 
     func refresh() {
-        switch tab {
+        switch current {
         case .today:
+            dashboard.autoSwitch()
+            let slots = dashboard.current.slots
+            agenda.refresh(reminders: needsReminders)
+            system.refresh()
+            if slots.contains(.weather) { weather.refresh() }
+            if slots.contains(.nowPlaying) { media.refresh() }
+            if slots.contains(.limits) { limits.refresh() }
+        case .calendar, .day:
             agenda.refresh()
+        case .todo:
+            agenda.refresh()
+            tasks.expire()
+        case .system:
             system.refresh()
         case .dev:
             terminals.refresh()
             hosts.refresh()
-            limits.refresh()
             vpn.refresh()
+        case .notes:
+            notes.syncIfDue()
+        case .shelf, .health, .screenTime, .settings:
+            break
         }
+    }
+
+    /// Asks for Reminders only when a module that shows them is on.
+    private var needsReminders: Bool {
+        [.calendar, .todo, .day].contains { settings.isOn($0) } || dashboard.current.slots.contains(.reminders)
     }
 
     func saveNote() {
