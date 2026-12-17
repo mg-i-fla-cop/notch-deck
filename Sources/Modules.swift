@@ -250,3 +250,21 @@ struct LeadingStack<Content: View>: View {
         VStack(alignment: .leading, spacing: spacing) { content }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// Says which privacy setting is off and opens its page in System Settings.
+struct PrivacyLink: View {
+    let name: String
+    let pane: String
+    init(_ name: String, pane: String) { self.name = name; self.pane = pane }
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+        } label: {
+            Label(L("NotchDeck non ha accesso a \(name): apri le impostazioni e attivalo", "NotchDeck has no access to \(name): open the settings and turn it on"),
+                  systemImage: "lock.trianglebadge.exclamationmark")
+                .font(.system(size: 12)).foregroundStyle(.orange)
+        }
+        .buttonStyle(.plain)
+    }
+}

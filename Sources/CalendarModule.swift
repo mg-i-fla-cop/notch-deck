@@ -47,8 +47,7 @@ struct CalendarModuleView: View {
                     .textFieldStyle(.roundedBorder)
             }
             if agenda.eventsDenied {
-                Muted(L("Consenti l'accesso in Impostazioni di Sistema > Privacy > Calendari",
-                        "Allow access in System Settings > Privacy > Calendars"))
+                PrivacyLink(L("Calendari", "Calendars"), pane: "Privacy_Calendars")
             }
             HStack(alignment: .top, spacing: 14) {
                 MonthGrid(month: $month, selected: $day, compact: true, marks: marks)

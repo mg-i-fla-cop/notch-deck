@@ -213,8 +213,7 @@ struct TodoView: View {
                 }
             }
             if agenda.remindersDenied {
-                Muted(L("Consenti l'accesso in Impostazioni di Sistema > Privacy > Promemoria",
-                        "Allow access in System Settings > Privacy > Reminders"))
+                PrivacyLink(L("Promemoria", "Reminders"), pane: "Privacy_Reminders")
             }
             if let problem = tasks.problem { Muted(problem).foregroundStyle(.red) }
             HStack(alignment: .top, spacing: 14) {
