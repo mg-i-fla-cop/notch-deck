@@ -517,12 +517,20 @@ private struct LimitsWidget: View {
             }
             if let problem = outcome.problem { Muted(problem).lineLimit(2) }
             ForEach(outcome.limits.prefix(2)) { limit in
-                let reset = limit.reset.map { " · " + countdown(to: $0) } ?? ""
-                Bar(label: limit.duration == fiveHours ? "5 h" : limit.name, detail: "\(Int(limit.percent.rounded()))%\(reset)", percent: limit.percent,
-                    color: limit.percent >= 90 ? .red : limit.percent >= 70 ? .orange : color)
+                bar(limit, color)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func bar(_ limit: Limit, _ color: Color) -> Bar {
+        let label: String = limit.duration == fiveHours ? "5 h" : limit.name
+        var detail: String = "\(Int(limit.percent.rounded()))%"
+        if let reset = limit.reset { detail += " · " + countdown(to: reset) }
+        var tint: Color = color
+        if limit.percent >= 90 { tint = .red }
+        else if limit.percent >= 70 { tint = .orange }
+        return Bar(label: label, detail: detail, percent: limit.percent, color: tint)
     }
 }
 
