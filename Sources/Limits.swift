@@ -172,7 +172,7 @@ func fetchClaude() async -> Outcome {
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
         request.setValue("Bearer \(credentials.token)", forHTTPHeaderField: "Authorization")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        request.setValue("NotchDeck/0.4", forHTTPHeaderField: "User-Agent")
+        request.setValue("NotchDeck/0.7", forHTTPHeaderField: "User-Agent")
         let result = await send(request)
         if let failed = problem(result) { return failed }
         guard let root = result.json as? [String: Any] else {
@@ -201,7 +201,7 @@ func fetchCodex() async -> Outcome {
         request.setValue(account, forHTTPHeaderField: "ChatGPT-Account-Id")
     }
     request.setValue("application/json", forHTTPHeaderField: "Accept")
-    request.setValue("NotchDeck/0.4", forHTTPHeaderField: "User-Agent")
+    request.setValue("NotchDeck/0.7", forHTTPHeaderField: "User-Agent")
     let result = await send(request)
     if let failed = problem(result) { return failed }
     guard let root = result.json as? [String: Any] else {

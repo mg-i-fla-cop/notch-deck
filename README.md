@@ -20,6 +20,7 @@ Move between sections with the icon bar at the bottom of the panel. Each section
 Health and screen time data stay on this Mac, in `~/Library/Application Support/NotchDeck`.
 
 The key next to a Tunnelblick configuration sets up automatic login: one click, Touch ID, and the app sends the fixed part plus the current TOTP code. The values stay in your Keychain. Apps cannot read codes stored in Apple Passwords, so the setup key has to be entered once. Keeping it on the same Mac weakens the second factor: check that your organisation allows it.
+After connecting, the app deletes the credentials Tunnelblick holds for that configuration, including any you saved there yourself. If the Keychain no longer gives the login back (for example you denied access after an update), the configuration connects the usual way and Tunnelblick asks for the password.
 
 Switching a hosts profile or a wg-quick tunnel asks for an administrator password. The app checks for updates once a day and installs them on request.
 
@@ -28,7 +29,7 @@ Switching a hosts profile or a wg-quick tunnel asks for an administrator passwor
 Apple Silicon, macOS 14+. Download `NotchDeck-arm64.zip` from the latest release, unzip it and move the app to Applications.
 The app is not notarized: the first time, open it from System Settings > Privacy & Security > Open Anyway.
 
-macOS will ask for access to Calendar, Reminders, to the Claude Code item in the Keychain and to control Tunnelblick and Terminal.
+macOS will ask for access to Calendar, Reminders, Location, to the Claude Code item in the Keychain and to control Tunnelblick, Terminal and Notes. The app is not signed with a stable identity, so after an update macOS may ask again for the Keychain items of automatic VPN login.
 
 ## Build
 

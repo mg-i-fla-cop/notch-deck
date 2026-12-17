@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// A menu bar app has no menus of its own, and without these Cmd+V does nothing in text fields.
     private func installEditMenu() {
         let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: L("Annulla", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: L("Ripeti", "Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
         edit.addItem(withTitle: L("Taglia", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: L("Copia", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: L("Incolla", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")

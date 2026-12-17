@@ -6,7 +6,9 @@ struct TOTP: Codable {
     var secret: Data
     var digits = 6
     var period = 30
-    var algorithm = "SHA1"
+    var algorithm = Algorithm.SHA1
+
+    enum Algorithm: String, Codable { case SHA1, SHA256, SHA512 }
 
     /// Accepts an otpauth:// address or the bare base32 setup key.
     init?(_ text: String) {
@@ -19,10 +21,10 @@ struct TOTP: Codable {
             key = query["secret"] ?? ""
             digits = Int(query["digits"] ?? "") ?? 6
             period = Int(query["period"] ?? "") ?? 30
-            algorithm = (query["algorithm"] ?? "SHA1").uppercased()
+            guard let named = Algorithm(rawValue: (query["algorithm"] ?? "SHA1").uppercased()) else { return nil }
+            algorithm = named
         }
-        guard (6...8).contains(digits), period > 0, ["SHA1", "SHA256", "SHA512"].contains(algorithm),
-              let data = TOTP.base32(key), data.count >= 10 else { return nil }
+        guard (6...8).contains(digits), period > 0, let data = TOTP.base32(key), data.count >= 10 else { return nil }
         secret = data
     }
 
@@ -48,9 +50,9 @@ struct TOTP: Codable {
         let key = SymmetricKey(data: secret)
         let mac: [UInt8]
         switch algorithm {
-        case "SHA256": mac = Array(HMAC<SHA256>.authenticationCode(for: message, using: key))
-        case "SHA512": mac = Array(HMAC<SHA512>.authenticationCode(for: message, using: key))
-        default: mac = Array(HMAC<Insecure.SHA1>.authenticationCode(for: message, using: key))
+        case .SHA256: mac = Array(HMAC<SHA256>.authenticationCode(for: message, using: key))
+        case .SHA512: mac = Array(HMAC<SHA512>.authenticationCode(for: message, using: key))
+        case .SHA1: mac = Array(HMAC<Insecure.SHA1>.authenticationCode(for: message, using: key))
         }
         let offset = Int(mac[mac.count - 1] & 0x0F)
         let number = mac[offset..<offset + 4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) } & 0x7FFF_FFFF

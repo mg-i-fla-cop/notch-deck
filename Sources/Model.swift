@@ -9,7 +9,6 @@ final class Model: ObservableObject {
             refresh()
         }
     }
-    @Published var topInset: CGFloat = 8
     @Published var draft = ""
     @Published var dropTargeted = false
     var draftInProgress: Bool { !draft.isEmpty }

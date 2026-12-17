@@ -75,16 +75,9 @@ struct PanelView: View {
                 content.frame(minHeight: 300, alignment: .top) // short modules would shrink the panel away from under the pointer and close it
                 UpdateRow(updater: model.updater)
             }
-            .padding(.horizontal, 16).padding(.bottom, 16).padding(.top, model.topInset + 6)
-            .background {
-                GlassShape(shape: UnevenRoundedRectangle(bottomLeadingRadius: 28, bottomTrailingRadius: 28),
-                           transparency: model.settings.transparency)
-                    // Solid black under the notch, so the panel grows out of it.
-                    .overlay(alignment: .top) {
-                        LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: model.topInset + 18)
-                    }
-            }
+            .padding(16)
+            // The panel opens under the notch or menu bar, so it is a card with all corners rounded.
+            .background(GlassShape(shape: RoundedRectangle(cornerRadius: 28), transparency: model.settings.transparency))
             // Dropping files anywhere on the panel puts them on the shelf.
             .dropDestination(for: URL.self) { urls, _ in
                 model.shelf.add(urls)
@@ -327,6 +320,21 @@ struct DevView: View {
                     }
                 }
                 if let problem = vpn.problem { Muted(problem) }
+                if vpn.needsPermission {
+                    HStack {
+                        Muted(L("Tunnelblick: manca il permesso di Automazione", "Tunnelblick: Automation permission missing"))
+                        Spacer()
+                        Chip(title: L("Consenti", "Allow")) { vpn.openAutomationSettings() }
+                    }
+                }
+                if vpn.wireGuardEmpty {
+                    HStack {
+                        Muted(L("WireGuard: macOS non elenca nessun tunnel", "WireGuard: macOS lists no tunnel"))
+                        Spacer()
+                        Chip(title: L("Apri WireGuard", "Open WireGuard")) { vpn.openWireGuard() }
+                    }
+                }
+                Muted(vpn.summary).opacity(0.6)
             }
         }
     }
