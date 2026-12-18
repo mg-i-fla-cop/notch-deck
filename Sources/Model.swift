@@ -21,6 +21,7 @@ final class Model: ObservableObject {
     let agenda = Agenda()
     let focus = FocusTimer()
     let system = SystemStats()
+    let disk = DiskUsage()
     let notes = Notes()
     let shelf = Shelf()
     let terminals = Terminals()

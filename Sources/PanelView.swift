@@ -117,7 +117,7 @@ struct PanelView: View {
         case .day: DayProgressView(agenda: model.agenda, tasks: model.tasks, settings: model.settings)
         case .health: HealthView(health: model.health, settings: model.settings)
         case .screenTime: ScreenTimeView(screenTime: model.screenTime)
-        case .system: SystemView(system: model.system)
+        case .system: SystemView(system: model.system, disk: model.disk)
         case .dev: DevView(terminals: model.terminals, hosts: model.hosts, vpn: model.vpn)
         case .settings: SettingsView(settings: model.settings, dashboard: model.dashboard)
         }
@@ -218,6 +218,7 @@ extension GlassShape where S == Capsule {
 
 struct SystemView: View {
     @ObservedObject var system: SystemStats
+    let disk: DiskUsage
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -239,6 +240,7 @@ struct SystemView: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            DiskUsageView(disk: disk)
         }
     }
 

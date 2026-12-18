@@ -26,7 +26,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSLocationUsageDescription</key><string>NotchDeck shows the weather where you are.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>NotchDeck shows the weather where you are.</string>
   <key>NSCameraUsageDescription</key><string>NotchDeck shows the camera in the Mirror widget.</string>
-  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN, brings your terminal windows to the front and syncs your notes with the Notes app and shows what Music, Spotify or VLC is playing.</string>
+  <key>NSAppleEventsUsageDescription</key><string>NotchDeck connects your VPN, brings your terminal windows to the front and syncs your notes with the Notes app, shows what Music, Spotify or VLC is playing and counts and empties the Trash through Finder.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>NotchDeck measures which folders take up the most space.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>NotchDeck measures which folders take up the most space.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>NotchDeck measures which folders take up the most space.</string>
 </dict></plist>
 PLIST
 # Check the one-time codes against the RFC 6238 test values before building.
@@ -46,6 +49,36 @@ SWIFT
 xcrun swiftc Sources/TOTP.swift build/main.swift -o build/totp-test
 build/totp-test
 rm build/totp-test build/main.swift
+# Check the disk report: protected folders, sizes and order, on a fake home.
+cat > build/main.swift <<'SWIFT'
+import Foundation
+let fm = FileManager.default
+let home = fm.temporaryDirectory.appendingPathComponent("notchdeck-disk-\(getpid())")
+defer { try? fm.removeItem(at: home) }
+func make(_ rel: String, _ bytes: Int) {
+    let url = home.appendingPathComponent(rel)
+    try! fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! Data(count: bytes).write(to: url)
+}
+make("Library/Caches/big/a", 3_000_000)
+make("Library/CloudStorage/OneDrive/doc", 2_000_000)
+make("Downloads/old.dmg", 1_000_000)
+make("huge.iso", 500_000)
+make(".Trash/x", 9_000_000)
+let found = DiskScan.scan(home: home)
+func row(_ rel: String) -> DiskEntry? { found.first { DiskScan.relative($0.url, home: home) == rel } }
+precondition(row(".Trash") == nil)
+precondition(row("Library")!.protected && row("Downloads")!.protected)
+precondition(row("Library/CloudStorage")!.protected)
+precondition(!row("Library/Caches")!.protected && !row("Downloads/old.dmg")!.protected && !row("huge.iso")!.protected)
+precondition(row("Library")!.size >= row("Library/Caches")!.size + row("Library/CloudStorage")!.size)
+precondition(found.first.map { DiskScan.relative($0.url, home: home) } == "Library")
+precondition(DiskScan.isProtected(home, home: home))
+print("Disk scan ok")
+SWIFT
+xcrun swiftc Sources/DiskScan.swift build/main.swift -o build/disk-test
+build/disk-test
+rm build/disk-test build/main.swift
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
 # Ad-hoc signing ties the identity to the binary hash, so every build would lose the Privacy permissions: tie it to the bundle id.
 codesign --force --sign - --requirements '=designated => identifier "it.rocco.notchdeck"' "$APP"
