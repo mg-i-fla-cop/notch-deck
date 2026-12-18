@@ -47,5 +47,6 @@ xcrun swiftc Sources/TOTP.swift build/main.swift -o build/totp-test
 build/totp-test
 rm build/totp-test build/main.swift
 xcrun swiftc -swift-version 5 -O -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/NotchDeck"
-codesign --force --sign - "$APP"
+# Ad-hoc signing ties the identity to the binary hash, so every build would lose the Privacy permissions: tie it to the bundle id.
+codesign --force --sign - --requirements '=designated => identifier "it.rocco.notchdeck"' "$APP"
 echo "Built: $PWD/$APP"

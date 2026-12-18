@@ -47,7 +47,46 @@ final class Settings: ObservableObject {
         didSet { store("disabledModules", Array(disabled)) }
     }
     /// 0 = dark glass, 1 = clear glass.
-    @Published var transparency: Double = stored("transparency", 0.45) { didSet { store("transparency", transparency) } }
+    /// Liquid Glass amount, 0 tinted to 1 clear. Defaults to System Settings > Appearance; moving the slider overrides it for this app only.
+    @Published var transparency: Double = Settings.glassFromSystem() {
+        didSet {
+            guard !syncingGlass else { return }
+            // AppKit reads this key from the app's own domain before the global one: the app gets Apple's glass at that amount.
+            UserDefaults.standard.set(1 - transparency, forKey: Settings.tintKey)
+            store("glassBase", Settings.systemTint)
+        }
+    }
+    private var syncingGlass = false
+    var glassFollowsSystem: Bool { UserDefaults.standard.persistentDomain(forName: Settings.appDomain)?[Settings.tintKey] == nil }
+
+    /// Where macOS saves the System Settings slider: 0 is the clearest glass, 1 the most tinted.
+    private static let tintKey = "NSGlassTintAmount"
+    private static let appDomain = Bundle.main.bundleIdentifier ?? "it.rocco.notchdeck"
+    // shortcut: 0.5 when macOS has never saved the slider, its real default is undocumented; use it if Apple publishes it.
+    static var systemTint: Double { UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?[tintKey] as? Double ?? 0.5 }
+
+    /// The app's own amount, unless the system slider moved since it was set: then the system one, the new default.
+    private static func glassFromSystem() -> Double {
+        let own = UserDefaults.standard.persistentDomain(forName: appDomain)?[tintKey] as? Double
+        if let own, stored("glassBase", -1.0) == systemTint { return 1 - own }
+        UserDefaults.standard.removeObject(forKey: tintKey)
+        return 1 - systemTint
+    }
+
+    /// Called when the panel opens, to pick up a change made in System Settings.
+    func syncGlass() {
+        let value = Settings.glassFromSystem()
+        guard value != transparency else { return }
+        syncingGlass = true
+        transparency = value
+        syncingGlass = false
+    }
+
+    func useSystemGlass() {
+        UserDefaults.standard.removeObject(forKey: Settings.tintKey)
+        syncGlass()
+        objectWillChange.send()
+    }
     @Published var trashDays: Int = stored("trashDays", 30) { didSet { store("trashDays", trashDays) } }
     @Published var dayEvents: Bool = stored("dayEvents", true) { didSet { store("dayEvents", dayEvents) } }
     @Published var dayReminders: Bool = stored("dayReminders", true) { didSet { store("dayReminders", dayReminders) } }
@@ -120,12 +159,17 @@ struct SettingsView: View {
                     VStack(spacing: 10) {
                         Card(title: L("Aspetto", "Appearance"), icon: "circle.lefthalf.filled") {
                             HStack {
-                                Text(L("Trasparenza vetro", "Glass transparency")).font(.system(size: 12))
+                                Text(L("Effetto vetro", "Glass effect")).font(.system(size: 12))
                                 Spacer()
-                                Muted("\(Int(settings.transparency * 100))%")
+                                if settings.glassFollowsSystem {
+                                    Muted(L("Sistema", "System") + " · \(Int(settings.transparency * 100))%")
+                                } else {
+                                    Muted("\(Int(settings.transparency * 100))%")
+                                    Chip(title: L("Usa sistema", "Use system")) { settings.useSystemGlass() }
+                                }
                             }
                             Slider(value: $settings.transparency, in: 0...1) {
-                                Text(L("Trasparenza vetro", "Glass transparency"))
+                                Text(L("Effetto vetro", "Glass effect"))
                             } minimumValueLabel: { Image(systemName: "circle.fill") } maximumValueLabel: { Image(systemName: "circle") }
                             .labelsHidden().controlSize(.small)
                         }

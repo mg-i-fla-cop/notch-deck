@@ -11,6 +11,8 @@ final class Model: ObservableObject {
     }
     @Published var draft = ""
     @Published var dropTargeted = false
+    /// Drives the spring out of the notch: false while collapsed, true once open.
+    @Published var shown = false
     var draftInProgress: Bool { !draft.isEmpty }
     /// Keeps the panel open while a note is being written or files are being shared.
     var keepOpen: Bool { draftInProgress || shelf.busy }
@@ -50,6 +52,7 @@ final class Model: ObservableObject {
 
     /// Data is refreshed only while the panel is on screen.
     func opened() {
+        settings.syncGlass()
         updater.dismissMessage()
         refresh()
         timer?.invalidate()
