@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The "Space used" report in the System module: heaviest paths in the home, moved to the Trash on request.
+/// The cache report in the System module: heaviest cache folders, moved to the Trash on request.
 @MainActor
 final class DiskUsage: ObservableObject {
     @Published private(set) var entries: [DiskEntry] = []
@@ -24,7 +24,7 @@ final class DiskUsage: ObservableObject {
             await MainActor.run {
                 self.entries = found
                 self.trashCount = count
-                self.selected.formIntersection(found.filter { !$0.protected && $0.readable }.map(\.id))
+                self.selected.formIntersection(found.map(\.id))
                 self.scanning = false
                 self.scanned = true
             }
@@ -32,7 +32,7 @@ final class DiskUsage: ObservableObject {
     }
 
     func trashSelected() {
-        let chosen = entries.filter { selected.contains($0.id) && !$0.protected }
+        let chosen = entries.filter { selected.contains($0.id) }
         selected = []
         scanning = true
         Task.detached {
@@ -90,7 +90,7 @@ struct DiskUsageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label(L("Spazio occupato", "Space used"), systemImage: "chart.bar.doc.horizontal")
+                Label(L("Cache", "Caches"), systemImage: "chart.bar.doc.horizontal")
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 if disk.scanning { Muted(L("Analisi…", "Scanning…")) }
                 Spacer()
@@ -105,7 +105,7 @@ struct DiskUsageView: View {
             if let confirming { confirmRow(confirming) }
             if !disk.message.isEmpty { Muted(disk.message) }
             if !disk.scanned {
-                Muted(disk.scanning ? L("Analisi della cartella Inizio…", "Scanning your home folder…") : L("Tocca ↻ per analizzare", "Tap ↻ to scan"))
+                Muted(disk.scanning ? L("Analisi delle cache…", "Scanning the caches…") : L("Tocca ↻ per analizzare", "Tap ↻ to scan"))
             } else {
                 ScrollView {
                     LeadingStack(spacing: 6) {
@@ -122,21 +122,17 @@ struct DiskUsageView: View {
     }
 
     private func row(_ entry: DiskEntry) -> some View {
-        let selectable = entry.readable && !entry.protected
-        return HStack(spacing: 8) {
+        HStack(spacing: 8) {
             Toggle("", isOn: Binding(
                 get: { disk.selected.contains(entry.id) },
                 set: { on in if on { disk.selected.insert(entry.id) } else { disk.selected.remove(entry.id) }; confirming = nil }))
                 .toggleStyle(.checkbox).labelsHidden()
-                .disabled(!selectable).opacity(selectable ? 1 : 0)
                 .accessibilityLabel(path(entry))
             Text(path(entry)).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(selectable ? .primary : .secondary)
             Spacer()
-            Text(entry.readable ? gigabytes(entry.size) : L("non accessibile", "not accessible"))
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+            Text(gigabytes(entry.size)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
         }
-        .help(entry.protected ? L("Cartella protetta: si possono eliminare solo le sottocartelle", "Protected folder: only its subfolders can be removed") : entry.url.path)
+        .help(entry.url.path)
     }
 
     private var trashRow: some View {
